@@ -285,10 +285,10 @@ function layout(ctx, title, body, current) {
   if (u) {
     if (u.role === 'admin') {
       const n = db.prepare("SELECT COUNT(*) AS n FROM requests WHERE status IN ('offen','leon')").get().n;
-      items.push(['/', 'Aufgaben'], ['/wiederkehrend', 'Wiederkehrend'], ['/dienstplan', 'Dienstplan'], ['/zeiten', 'Zeiten'], ['/anfragen', n ? `Anfragen (${n})` : 'Anfragen'], ['/ocr', 'Texterkennung'], ['/assistenz', 'Assistenz']);
+      items.push(['/', 'Aufgaben'], ['/wiederkehrend', 'Wiederkehrend'], ['/dienstplan', 'Dienstplan'], ['/zeiten', 'Zeiten'], ['/anfragen', n ? `Anfragen (${n})` : 'Anfragen'], ['/ocr', 'Einlesen'], ['/assistenz', 'Assistenz']);
     } else {
       const n = db.prepare("SELECT COUNT(*) AS n FROM requests WHERE status = 'kollege' AND colleague_id = ?").get(u.id).n;
-      items.push(['/', 'Meine Aufgaben'], ['/zeiten', 'Meine Zeiten'], ['/dienstplan', 'Dienstplan'], ['/anfragen', n ? `Wünsche und Tausch (${n})` : 'Wünsche und Tausch'], ['/ocr', 'Texterkennung']);
+      items.push(['/', 'Meine Aufgaben'], ['/zeiten', 'Meine Zeiten'], ['/dienstplan', 'Dienstplan'], ['/anfragen', n ? `Wünsche und Tausch (${n})` : 'Wünsche und Tausch'], ['/ocr', 'Einlesen']);
     }
     items.push(['/konto', 'Mein Konto']);
   }
@@ -1290,6 +1290,7 @@ function imageKind(b) {
   if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
   if (b.length > 4 && (b.subarray(0, 4).toString('hex') === '49492a00' || b.subarray(0, 4).toString('hex') === '4d4d002a')) return 'tif';
   if (b.length > 2 && b.subarray(0, 2).toString() === 'BM') return 'bmp';
+  if (b.length > 5 && b.subarray(0, 5).toString() === '%PDF-') return 'pdf';
   return null;
 }
 
@@ -1301,17 +1302,37 @@ function tesseractAvailable() {
   });
 }
 
+function run(cmd, args, timeout = 90000) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
+  });
+}
+let pdfOk = null;
+async function pdfAvailable() {
+  if (pdfOk) return true;
+  try { await run('pdftotext', ['-v'], 10000).catch((e) => { if (e.code === 'ENOENT') throw e; }); pdfOk = true; } catch { pdfOk = false; }
+  return pdfOk;
+}
+
 async function runOcr(data, kind) {
-  const f = path.join(os.tmpdir(), `ocr-${crypto.randomBytes(8).toString('hex')}.${kind}`);
+  const base = path.join(os.tmpdir(), `ocr-${crypto.randomBytes(8).toString('hex')}`);
+  const f = `${base}.${kind}`;
   fs.writeFileSync(f, data, { mode: 0o600 });
+  const pages = []; const out = [];
   try {
-    return await new Promise((resolve, reject) => {
-      execFile('tesseract', [f, 'stdout', '-l', 'deu', '--psm', '6'], { timeout: 90000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
-        if (err) reject(err); else resolve(String(stdout));
-      });
-    });
+    if (kind !== 'pdf') return await run('tesseract', [f, 'stdout', '-l', 'deu', '--psm', '6']);
+    // Erst den Text im PDF lesen. Fehlt er (Scan), werden die Seiten zu Bildern und erkannt.
+    const direct = (await run('pdftotext', ['-layout', '-l', '20', f, '-'])).trim();
+    if (direct.replace(/\s/g, '').length >= 40) return direct;
+    await run('pdftoppm', ['-r', '200', '-l', '10', '-png', f, base]);
+    for (const n of fs.readdirSync(os.tmpdir()).filter((x) => x.startsWith(path.basename(base) + '-') && x.endsWith('.png')).sort()) {
+      const p = path.join(os.tmpdir(), n); pages.push(p);
+      out.push(await run('tesseract', [p, 'stdout', '-l', 'deu', '--psm', '6']));
+    }
+    return out.join('\n');
   } finally {
-    try { fs.unlinkSync(f); } catch { /* schon weg */ }
+    for (const p of [f, ...pages]) { try { fs.unlinkSync(p); } catch { /* schon weg */ } }
+    try { for (const n of fs.readdirSync(os.tmpdir())) if (n.startsWith(path.basename(base))) fs.unlinkSync(path.join(os.tmpdir(), n)); } catch { /* egal */ }
   }
 }
 
@@ -1343,23 +1364,65 @@ function stampPlus(date, time, dayShift) {
   return `${d}T${time === '24:00' ? '00:00' : time}`;
 }
 
+const fold = (t) => String(t).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss');
+
+// Dienstplan-Zeilen: Datum, Name der Assistenz, optional zwei Uhrzeiten
+function findShifts(text, defaultYear, users, defStart, defEnd) {
+  const out = [];
+  let carry = null; // Datum aus der Vorzeile, falls Name in der Folgezeile steht
+  for (const raw of String(text).split('\n')) {
+    const line = raw.replace(/[|]/g, ' ');
+    const dates = [];
+    let rest = line;
+    for (const dm of line.matchAll(/\b(\d{1,2})\.\s?(\d{1,2})\.(?:(\d{4})|(\d{2})(?![\d:]))?(?!\d)/g)) {
+      let y = dm[3] ? Number(dm[3]) : dm[4] ? Number(dm[4]) : defaultYear;
+      if (y < 100) y += 2000;
+      const d = `${y}-${String(dm[2]).padStart(2, '0')}-${String(dm[1]).padStart(2, '0')}`;
+      if (isDate(d)) { dates.push(d); rest = rest.replace(dm[0], ' '); }
+    }
+    const f = fold(rest);
+    const hits = users.filter((u) => {
+      const full = fold(u.name); const first = full.split(/\s+/)[0];
+      return f.includes(full) || (first.length >= 3 && new RegExp(`(^|[^a-z])${first.replace(/[^a-z]/g, '')}([^a-z]|$)`).test(f));
+    });
+    const times = [];
+    for (const t of rest.matchAll(/\b([01]?\d|2[0-4])\s?[:;.]\s?([0-5]\d)\b/g)) {
+      const h = Number(t[1]); if (h === 24 && t[2] !== '00') continue;
+      times.push(`${String(h).padStart(2, '0')}:${t[2]}`);
+    }
+    const useDates = dates.length ? dates : (hits.length === 1 && carry ? carry : []);
+    if (hits.length === 1 && useDates.length) {
+      for (const d of useDates) out.push({ date: d, user: hits[0], start: times[0] || defStart, end: times[1] || defEnd, line: raw.trim().slice(0, 120), timed: times.length >= 2 });
+      carry = null;
+    } else carry = dates.length && !hits.length ? dates : null;
+  }
+  return out;
+}
+
 route('GET', '/ocr', { auth: true }, async (ctx, req, res) => {
   const u = ctx.session.user;
   const ok = await tesseractAvailable();
-  let body = `<p class="hint">Die Texterkennung läuft vollständig auf diesem Gerät. Das Bild wird nicht gespeichert und an niemanden gesendet. Nach der Erkennung ist es gelöscht, nur der erkannte Text erscheint hier auf der Seite.</p>`;
+  const pdf = await pdfAvailable();
+  let body = `<p class="hint">Fotos und PDFs werden vollständig auf diesem Gerät gelesen. Die Datei wird nicht gespeichert und an niemanden gesendet. Nach dem Lesen ist sie gelöscht, nur der erkannte Text erscheint hier auf der Seite.</p>`;
   if (!ok) body += `<div class="flash error" role="alert">Tesseract ist im Moment nicht installiert. Die App installiert es beim Start. Das braucht kurz Internet. Starte die App in Umbrel einmal neu, wenn es dauerhaft fehlt.</div>`;
+  else if (!pdf) body += `<div class="flash error" role="alert">Die PDF-Unterstützung ist im Moment nicht installiert. Fotos gehen trotzdem. Ein Neustart der App mit Internet installiert sie.</div>`;
   const who = u.role === 'admin'
-    ? `<label for="uid">Für welche Person?</label><select id="uid" name="user_id">${userOptions('')}</select>`
-    : `<input type="hidden" name="user_id" value="${u.id}">`;
+    ? `<label for="uid">Stundenzettel für welche Person?</label><select id="uid" name="user_id">${userOptions('')}</select>
+<fieldset><legend>Was ist das für ein Dokument?</legend><div class="check">
+<label><input type="radio" name="art" value="dienstplan" checked> Dienstplan (Dienste werden angelegt)</label>
+<label><input type="radio" name="art" value="zeiten"> Stundenzettel (Zeiten werden eingetragen)</label></div></fieldset>`
+    : `<input type="hidden" name="user_id" value="${u.id}"><input type="hidden" name="art" value="zeiten">`;
   body += `<form method="post" action="/ocr" enctype="multipart/form-data" class="card">${csrfField(ctx)}${who}
-<label for="img">Foto oder Scan eines Stundenzettels</label>
-<input type="file" id="img" name="img" accept="image/png,image/jpeg,image/tiff,image/bmp" required>
-<p class="meta">Erlaubt sind JPG, PNG, TIFF und BMP bis 12 MB. iPhone-Fotos im HEIC-Format bitte vorher als JPG speichern. PDFs gehen nicht.</p>
-<label for="jahr">Jahr, falls auf dem Zettel keins steht</label>
-<input type="number" id="jahr" name="jahr" value="${today().slice(0, 4)}" min="2020" max="2100" style="max-width:8rem">
-<button type="submit"${ok ? '' : ' disabled'}>Text erkennen</button></form>
-<p class="meta">Gelesen werden Zeilen mit einem Datum und zwei Uhrzeiten, zum Beispiel „05.12. 08:00 08:00“. Du prüfst jeden Vorschlag, bevor er übernommen wird.</p>`;
-  sendHtml(res, layout(ctx, 'Texterkennung', body, '/ocr'));
+<label for="img">Foto, Scan oder PDF</label>
+<input type="file" id="img" name="img" accept="application/pdf,image/png,image/jpeg,image/tiff,image/bmp" required>
+<p class="meta">Erlaubt sind PDF, JPG, PNG, TIFF und BMP bis 12 MB. PDFs mit Text werden direkt gelesen, gescannte PDFs bis 10 Seiten per Texterkennung. iPhone-Fotos im HEIC-Format bitte vorher als JPG speichern.</p>
+<div class="row"><div><label for="jahr">Jahr, falls im Dokument keins steht</label>
+<input type="number" id="jahr" name="jahr" value="${today().slice(0, 4)}" min="2020" max="2100"></div>
+${u.role === 'admin' ? `<div><label for="ds">Beginn, falls im Dienstplan keine Zeit steht</label><input type="time" id="ds" name="def_start" value="08:00"></div>
+<div><label for="de">Ende, falls im Dienstplan keine Zeit steht</label><input type="time" id="de" name="def_end" value="08:00"></div>` : ''}</div>
+<button type="submit"${ok ? '' : ' disabled'}>Einlesen</button></form>
+<p class="meta">Dienstplan: gelesen werden Zeilen mit einem Datum und dem Namen einer Assistenz, zum Beispiel „05.12. Anna“ oder „05.12. 08:00 08:00 Anna“. Stundenzettel: Zeilen mit einem Datum und zwei Uhrzeiten. Du prüfst jeden Vorschlag, bevor etwas angelegt wird.</p>`;
+  sendHtml(res, layout(ctx, 'Foto oder PDF einlesen', body, '/ocr'));
 });
 
 route('POST', '/ocr', { auth: true, noCsrf: true, multipart: true }, async (ctx, req, res) => {
@@ -1368,36 +1431,82 @@ route('POST', '/ocr', { auth: true, noCsrf: true, multipart: true }, async (ctx,
   if (csrfGiven.length !== csrfWant.length || !crypto.timingSafeEqual(csrfGiven, csrfWant)) {
     return sendHtml(res, layout(ctx, 'Sitzung abgelaufen', '<p>Bitte lade die Seite neu und versuche es noch einmal.</p>', ''), 400);
   }
+  const art = u.role === 'admin' && ctx.form.get('art') === 'dienstplan' ? 'dienstplan' : 'zeiten';
   const uid = u.role === 'admin' ? Number(ctx.form.get('user_id')) : u.id;
   const target = db.prepare("SELECT id, name FROM users WHERE id = ? AND role = 'assistant' AND active = 1").get(uid);
   const kind = ctx.file ? imageKind(ctx.file.data) : null;
-  if (!target || !kind) { setFlash(ctx, 'error', 'Bitte eine Person und ein Bild im Format JPG, PNG, TIFF oder BMP auswählen.'); return redirect(res, '/ocr'); }
-  if (!(await tesseractAvailable())) { setFlash(ctx, 'error', 'Die Texterkennung ist gerade nicht verfügbar.'); return redirect(res, '/ocr'); }
+  if ((art === 'zeiten' && !target) || !kind) { setFlash(ctx, 'error', 'Bitte ein Dokument im Format PDF, JPG, PNG, TIFF oder BMP auswählen.'); return redirect(res, '/ocr'); }
+  if (!(await tesseractAvailable()) || (kind === 'pdf' && !(await pdfAvailable()))) { setFlash(ctx, 'error', 'Die Texterkennung oder die PDF-Unterstützung ist gerade nicht verfügbar.'); return redirect(res, '/ocr'); }
   let text;
-  try { text = await runOcr(ctx.file.data, kind); } catch (e) { console.error('OCR', e.message); setFlash(ctx, 'error', 'Das Bild konnte nicht gelesen werden.'); return redirect(res, '/ocr'); }
+  try { text = await runOcr(ctx.file.data, kind); } catch (e) { console.error('OCR', e.message); setFlash(ctx, 'error', 'Die Datei konnte nicht gelesen werden.'); return redirect(res, '/ocr'); }
   ctx.file = null;
   const year = Math.min(2100, Math.max(2020, Number(ctx.form.get('jahr')) || Number(today().slice(0, 4))));
-  const found = findTimes(text, year);
-  let body = `<p class="meta">Erkannt für <strong>${esc(target.name)}</strong>. Das Bild ist bereits gelöscht.</p>`;
-  if (found.length) {
-    body += `<form method="post" action="/ocr/uebernehmen">${csrfField(ctx)}<input type="hidden" name="user_id" value="${target.id}"><input type="hidden" name="n" value="${found.length}">
+  let body = '';
+  if (art === 'dienstplan') {
+    const users = db.prepare("SELECT id, name FROM users WHERE role = 'assistant' AND active = 1 ORDER BY name").all();
+    const ds = isTime(clean(ctx.form.get('def_start'), 5)) ? clean(ctx.form.get('def_start'), 5) : '08:00';
+    const de = isTime(clean(ctx.form.get('def_end'), 5)) ? clean(ctx.form.get('def_end'), 5) : '08:00';
+    const found = findShifts(text, year, users, ds, de);
+    body += `<p class="meta">Die Datei ist bereits gelöscht.</p>`;
+    if (found.length) {
+      body += `<form method="post" action="/ocr/dienste">${csrfField(ctx)}<input type="hidden" name="n" value="${found.length}">
+<table><thead><tr><th>Anlegen</th><th>Datum</th><th>Assistenz</th><th>Beginn</th><th>Ende</th><th>Hinweis</th><th>Gelesene Zeile</th></tr></thead><tbody>`;
+      found.forEach((f, i) => {
+        const dup = db.prepare('SELECT 1 FROM shifts WHERE user_id = ? AND date = ?').get(f.user.id, f.date);
+        body += `<tr><td><input type="checkbox" name="on${i}" value="1"${dup ? '' : ' checked'} aria-label="Zeile ${i + 1} anlegen"></td>
+<td><input type="date" name="date${i}" value="${esc(f.date)}" aria-label="Datum ${i + 1}"></td>
+<td><select name="user${i}" aria-label="Assistenz ${i + 1}">${userOptions(f.user.id)}</select></td>
+<td><input type="time" name="start${i}" value="${esc(f.start)}" aria-label="Beginn ${i + 1}"></td>
+<td><input type="time" name="end${i}" value="${esc(f.end)}" aria-label="Ende ${i + 1}"></td>
+<td>${dup ? '<span class="late">Diese Person hat an dem Tag schon einen Dienst</span>' : (f.timed ? '' : 'Standardzeiten')}</td><td>${esc(f.line)}</td></tr>`;
+      });
+      body += `</tbody></table><button type="submit" class="good">Markierte Dienste anlegen</button></form>`;
+    } else {
+      body += `<div class="flash error" role="alert">Ich habe keine Zeile mit Datum und dem Namen einer Assistenz gefunden. Prüfe den erkannten Text unten. Steht der Plan als Raster mit Tagen in den Spalten, schick mir ein Beispiel, dann passe ich das Lesen an.</div>`;
+    }
+  } else {
+    const found = findTimes(text, year);
+    body += `<p class="meta">Erkannt für <strong>${esc(target.name)}</strong>. Die Datei ist bereits gelöscht.</p>`;
+    if (found.length) {
+      body += `<form method="post" action="/ocr/uebernehmen">${csrfField(ctx)}<input type="hidden" name="user_id" value="${target.id}"><input type="hidden" name="n" value="${found.length}">
 <table><thead><tr><th>Übernehmen</th><th>Datum</th><th>Beginn</th><th>Ende</th><th>Pause (Min.)</th><th>Dienst im Plan</th><th>Gelesene Zeile</th></tr></thead><tbody>`;
-    found.forEach((f, i) => {
-      const next = f.to <= f.from;
-      const sh = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND date = ? ORDER BY start, id LIMIT 1').get(target.id, f.date);
-      body += `<tr><td><input type="checkbox" name="on${i}" value="1"${sh ? ' checked' : ''} aria-label="Zeile ${i + 1} übernehmen"></td>
+      found.forEach((f, i) => {
+        const next = f.to <= f.from;
+        const sh = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND date = ? ORDER BY start, id LIMIT 1').get(target.id, f.date);
+        body += `<tr><td><input type="checkbox" name="on${i}" value="1"${sh ? ' checked' : ''} aria-label="Zeile ${i + 1} übernehmen"></td>
 <td>${esc(fullDate(f.date))}</td>
 <td><input type="datetime-local" name="start${i}" value="${esc(stampPlus(f.date, f.from, false))}" aria-label="Beginn ${i + 1}"></td>
 <td><input type="datetime-local" name="end${i}" value="${esc(stampPlus(f.date, f.to, next))}" aria-label="Ende ${i + 1}"></td>
 <td><input type="number" name="pause${i}" value="0" min="0" max="1440" style="max-width:5rem" aria-label="Pause ${i + 1}"></td>
 <td>${sh ? esc(shiftLine(sh)) : '<span class="late">kein Dienst an diesem Tag</span>'}</td><td>${esc(f.line)}</td></tr>`;
-    });
-    body += `</tbody></table><button type="submit" class="good">Markierte Zeilen übernehmen</button></form>`;
-  } else {
-    body += `<div class="flash error" role="alert">Ich habe keine Zeile mit Datum und zwei Uhrzeiten gefunden. Ein gerades, gut beleuchtetes Foto hilft.</div>`;
+      });
+      body += `</tbody></table><button type="submit" class="good">Markierte Zeilen übernehmen</button></form>`;
+    } else {
+      body += `<div class="flash error" role="alert">Ich habe keine Zeile mit Datum und zwei Uhrzeiten gefunden. Ein gerades, gut beleuchtetes Foto oder ein PDF mit Text hilft.</div>`;
+    }
   }
-  body += `<h2>Erkannter Text</h2><pre class="ocr">${esc(text.trim() || '(nichts erkannt)')}</pre><p><a href="/ocr">Weiteres Bild erkennen</a></p>`;
-  sendHtml(res, layout(ctx, 'Texterkennung: Ergebnis', body, '/ocr'));
+  body += `<h2>Erkannter Text</h2><pre class="ocr">${esc(text.trim() || '(nichts erkannt)')}</pre><p><a href="/ocr">Weitere Datei einlesen</a></p>`;
+  sendHtml(res, layout(ctx, 'Einlesen: Ergebnis', body, '/ocr'));
+});
+
+route('POST', '/ocr/dienste', { auth: true, admin: true }, (ctx, req, res) => {
+  const n = Math.min(400, Number(ctx.form.get('n')) || 0);
+  let done = 0; const skipped = [];
+  db.exec('BEGIN');
+  try {
+    for (let i = 0; i < n; i++) {
+      if (ctx.form.get(`on${i}`) !== '1') continue;
+      const d = clean(ctx.form.get(`date${i}`), 10); const st = clean(ctx.form.get(`start${i}`), 5); const en = clean(ctx.form.get(`end${i}`), 5);
+      const uid = Number(ctx.form.get(`user${i}`));
+      if (!isDate(d) || !isTime(st) || !isTime(en) || !db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'assistant' AND active = 1").get(uid)) { skipped.push(`Zeile ${i + 1}: ungültige Eingabe`); continue; }
+      if (db.prepare('SELECT 1 FROM shifts WHERE user_id = ? AND date = ?').get(uid, d)) { skipped.push(`Zeile ${i + 1}: Person hat am ${deDate(d)} schon einen Dienst`); continue; }
+      db.prepare('INSERT INTO shifts (date, start, "end", user_id, note) VALUES (?, ?, ?, ?, ?)').run(d, st, en, uid, '');
+      done++;
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  setFlash(ctx, skipped.length ? 'error' : 'ok', `${done} ${done === 1 ? 'Dienst' : 'Dienste'} angelegt.${skipped.length ? ' Nicht angelegt: ' + skipped.join('; ') + '.' : ''}`);
+  redirect(res, '/dienstplan');
 });
 
 route('POST', '/ocr/uebernehmen', { auth: true }, (ctx, req, res) => {
