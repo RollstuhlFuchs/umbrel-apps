@@ -1,0 +1,26 @@
+manifestVersion: 1
+id: leonfuchs-aufgabenplan
+category: files
+name: Aufgabenplan
+version: "1.0.0"
+tagline: Dienstplan und wiederkehrende Aufgaben für die Assistenz
+description: >-
+  Kleine Web-App für den eigenen Haushalt. Der Verwalter legt Konten für die Assistenz an,
+  trägt Dienste in einen Dienstplan ein und hinterlegt wiederkehrende Aufgaben, zum Beispiel
+  die Kaffeemaschine alle drei Monate. Am Fälligkeitstag bekommt die Aufgabe automatisch die
+  Person, die laut Dienstplan Dienst hat. Der Verwalter kann jederzeit Aufgaben hinzufügen,
+  entfernen, Hinweise schreiben oder eine Aufgabe einer anderen Person zuweisen.
+  Die Assistenz sieht nur die eigenen Aufgaben, hakt sie ab und kann eine Bemerkung schreiben.
+developer: Leon Fuchs
+website: ""
+dependencies: []
+repo: ""
+support: ""
+port: 3489
+gallery: []
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+releaseNotes: Erste Version.
+submitter: Leon Fuchs
+submission: ""
