@@ -2,7 +2,7 @@ manifestVersion: 1
 id: leonfuchs-aufgabenplan
 category: files
 name: Aufgabenplan
-version: "1.1.0"
+version: "1.2.0"
 tagline: Aufgaben, Dienstplan und Zeiterfassung für die Assistenz
 description: >-
   Kleine Web-App für den eigenen Haushalt. Der Verwalter legt Konten für die Assistenz an,
@@ -21,6 +21,6 @@ gallery: []
 path: ""
 defaultUsername: ""
 defaultPassword: ""
-releaseNotes: Zeiterfassung mit Stempeln, Pausen und Bereitschaft, Soll und Ist, Monatsnachweis als Excel und Druckansicht, Wünsche und Tauschanfragen für den Dienstplan.
+releaseNotes: Neue kompakte Oberfläche im Stil üblicher Zeiterfassung. Lokale Texterkennung für Stundenzettel (Tesseract, ohne Cloud). Dienstplan als Tabelle.
 submitter: Leon Fuchs
 submission: ""

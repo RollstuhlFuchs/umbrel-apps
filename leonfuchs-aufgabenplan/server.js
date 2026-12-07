@@ -217,51 +217,65 @@ function registerFail(key) {
 
 // ---------- HTML ----------
 const CSS = `
-:root{--fg:#111;--bg:#fff;--muted:#444;--line:#767676;--accent:#0b4f8a;--accent-fg:#fff;--ok:#0a5c2b;--bad:#a30d0d;--card:#f4f6f8}
+:root{--fg:#1f2933;--bg:#eef1f5;--muted:#5b6672;--line:#c5ccd5;--accent:#1f5fa8;--accent-fg:#fff;--ok:#1b7a3d;--bad:#b3261e;--card:#fff;--bar:#243447;--zebra:#f6f8fa}
 *{box-sizing:border-box}
-body{margin:0;font:1.125rem/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--fg);background:var(--bg)}
+body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--fg);background:var(--bg)}
 a{color:var(--accent)}
-:focus-visible{outline:3px solid #ff9f0a;outline-offset:2px}
-.skip{position:absolute;left:-999px;top:0;background:#000;color:#fff;padding:.6rem 1rem;z-index:10}
+:focus-visible{outline:2px solid #ff9f0a;outline-offset:1px}
+.skip{position:absolute;left:-999px;top:0;background:#000;color:#fff;padding:.5rem .8rem;z-index:10}
 .skip:focus{left:0}
-header.site{background:var(--accent);color:var(--accent-fg);padding:.75rem 1rem}
-header.site strong{font-size:1.2rem}
-nav ul{list-style:none;margin:.5rem 0 0;padding:0;display:flex;flex-wrap:wrap;gap:.5rem}
-nav a{display:inline-block;color:#fff;border:2px solid #fff;border-radius:.5rem;padding:.4rem .8rem;text-decoration:none;min-height:2.75rem}
-nav a[aria-current=page]{background:#fff;color:var(--accent);font-weight:700}
-nav form{display:inline}
-nav button{background:transparent;color:#fff;border:2px solid #fff;border-radius:.5rem;padding:.4rem .8rem;font:inherit;min-height:2.75rem;cursor:pointer}
-main{max-width:60rem;margin:0 auto;padding:1rem}
-h1{font-size:1.75rem;margin:.5rem 0 1rem}
-h2{font-size:1.4rem;margin:2rem 0 .75rem}
-h3{font-size:1.15rem;margin:0 0 .25rem}
-.card{background:var(--card);border:1px solid var(--line);border-radius:.6rem;padding:1rem;margin:0 0 1rem}
+header.site{background:var(--bar);color:#fff;padding:0 1rem;display:flex;flex-wrap:wrap;align-items:center;gap:0 1.25rem}
+header.site strong{font-size:1rem;padding:.6rem 0}
+header.site>span{font-size:.85rem;color:#c9d3de;margin-left:auto;order:3}
+nav{order:2;flex:1 1 auto}
+nav ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:0}
+nav a{display:block;color:#dbe4ee;padding:.65rem .75rem;text-decoration:none;border-bottom:3px solid transparent}
+nav a:hover{background:#2f445a;color:#fff}
+nav a[aria-current=page]{color:#fff;font-weight:600;border-bottom-color:#6bb0f5}
+nav form{display:inline;margin:0}
+nav button{background:transparent;color:#dbe4ee;border:0;border-bottom:3px solid transparent;border-radius:0;padding:.65rem .75rem;font:inherit;min-height:0;margin:0;cursor:pointer;font-weight:400}
+nav button:hover{background:#2f445a;color:#fff}
+main{max-width:70rem;margin:0 auto;padding:1rem}
+h1{font-size:1.35rem;margin:.25rem 0 .9rem;font-weight:600}
+h2{font-size:1.1rem;margin:1.4rem 0 .5rem;font-weight:600}
+h3{font-size:1rem;margin:0 0 .2rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:.75rem .9rem;margin:0 0 .75rem}
 .meta{color:var(--muted);margin:.1rem 0}
-.hint{border-left:5px solid var(--accent);padding:.25rem .75rem;margin:.5rem 0;background:#fff}
-label{display:block;font-weight:600;margin:.75rem 0 .25rem}
-input[type=text],input[type=password],input[type=date],input[type=datetime-local],input[type=time],input[type=number],select,textarea{width:100%;max-width:32rem;font:inherit;padding:.55rem .6rem;border:2px solid var(--line);border-radius:.4rem;background:#fff;color:var(--fg);min-height:2.75rem}
-textarea{min-height:5rem}
-.row{display:flex;flex-wrap:wrap;gap:1rem}
-.row>div{flex:1 1 11rem}
+.hint{border-left:4px solid var(--accent);padding:.2rem .6rem;margin:.4rem 0;background:#fff}
+label{display:block;font-weight:600;margin:.55rem 0 .2rem;font-size:.9rem}
+input[type=text],input[type=password],input[type=date],input[type=datetime-local],input[type=time],input[type=number],select,textarea{width:100%;max-width:26rem;font:inherit;padding:.3rem .45rem;border:1px solid #8a95a1;border-radius:3px;background:#fff;color:var(--fg);min-height:2rem}
+textarea{min-height:4rem}
+input[type=file]{font:inherit;max-width:100%}
+.row{display:flex;flex-wrap:wrap;gap:.75rem}
+.row>div{flex:1 1 10rem}
 .row input,.row select{max-width:none}
-fieldset{border:2px solid var(--line);border-radius:.5rem;margin:.75rem 0;padding:.5rem .9rem}
+fieldset{border:1px solid var(--line);border-radius:4px;margin:.6rem 0;padding:.4rem .75rem;background:#fff}
 legend{font-weight:600;padding:0 .3rem}
-.check label{display:inline-flex;align-items:center;gap:.4rem;font-weight:400;margin:.25rem 1rem .25rem 0}
-.check input{width:1.4rem;height:1.4rem}
-button,.btn{font:inherit;font-weight:600;border:2px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:.5rem;padding:.55rem 1.1rem;min-height:2.75rem;cursor:pointer;margin:.5rem .5rem 0 0;text-decoration:none;display:inline-block}
-button.secondary{background:#fff;color:var(--accent)}
+.check label{display:inline-flex;align-items:center;gap:.35rem;font-weight:400;margin:.2rem .9rem .2rem 0}
+.check input{width:1.05rem;height:1.05rem}
+button,.btn{font:inherit;font-weight:600;border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);border-radius:3px;padding:.3rem .85rem;min-height:2rem;cursor:pointer;margin:.4rem .4rem 0 0;text-decoration:none;display:inline-block}
+button:hover,.btn:hover{filter:brightness(1.1)}
+button.secondary,.btn.secondary{background:#fff;color:var(--accent)}
 button.danger{background:#fff;color:var(--bad);border-color:var(--bad)}
 button.good{background:var(--ok);border-color:var(--ok)}
-.flash{padding:.75rem 1rem;border-radius:.5rem;margin:0 0 1rem;border:2px solid var(--ok);background:#e8f5ec}
-.flash.error{border-color:var(--bad);background:#fbeaea}
-.tag{display:inline-block;border:1px solid var(--line);border-radius:1rem;padding:0 .6rem;background:#fff;font-size:1rem}
+.flash{padding:.5rem .75rem;border-radius:3px;margin:0 0 .75rem;border:1px solid var(--ok);background:#e6f4ea}
+.flash.error{border-color:var(--bad);background:#fbe9e7}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:10px;padding:0 .5rem;background:#fff;font-size:.85rem}
 .late{color:var(--bad);font-weight:700}
-.pager{display:flex;gap:1rem;align-items:center;flex-wrap:wrap}
-table{border-collapse:collapse;width:100%}
-th,td{text-align:left;border-bottom:1px solid var(--line);padding:.5rem .4rem;vertical-align:top}
-@media (prefers-color-scheme:dark){:root{--fg:#f2f2f2;--bg:#111;--muted:#c4c4c4;--line:#8a8a8a;--accent:#7db7f0;--accent-fg:#06233f;--ok:#6fd39a;--bad:#ff8f8f;--card:#1c1f22}
-input[type=text],input[type=password],input[type=date],input[type=datetime-local],input[type=time],input[type=number],select,textarea,.hint,.tag,button.secondary,button.danger{background:#111;color:var(--fg)}
-header.site{background:#16324f;color:#fff}nav a,nav button{color:#fff;border-color:#fff}nav a[aria-current=page]{background:#fff;color:#16324f}
+.pager{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;margin:0 0 .5rem}
+.pager .btn{margin:0}
+table{border-collapse:collapse;width:100%;background:#fff;border:1px solid var(--line)}
+th,td{text-align:left;border-bottom:1px solid var(--line);padding:.35rem .5rem;vertical-align:top}
+th{background:#e3e8ee;font-weight:600;font-size:.85rem}
+tbody tr:nth-child(even){background:var(--zebra)}
+td select,td input[type=time],td input[type=text],td input[type=number],td input[type=datetime-local]{max-width:none;min-width:5rem}
+td button{margin:0 .3rem 0 0}
+details{background:#fff;border:1px solid var(--line);border-radius:4px;margin:0 0 .4rem;padding:.3rem .7rem}
+summary{cursor:pointer;padding:.2rem 0}
+pre.ocr{white-space:pre-wrap;background:#fff;border:1px solid var(--line);padding:.5rem;border-radius:3px;max-height:20rem;overflow:auto}
+@media (prefers-color-scheme:dark){:root{--fg:#e6e9ed;--bg:#14181c;--muted:#a9b3bd;--line:#3a444e;--accent:#7db7f0;--accent-fg:#06233f;--ok:#6fd39a;--bad:#ff8f8f;--card:#1d2227;--bar:#0f1a26;--zebra:#1a1f24}
+input[type=text],input[type=password],input[type=date],input[type=datetime-local],input[type=time],input[type=number],select,textarea,.hint,.tag,button.secondary,.btn.secondary,button.danger,fieldset,details,table,pre.ocr{background:#14181c;color:var(--fg)}
+th{background:#262d34}
 .flash{background:#14291d}.flash.error{background:#341616}}
 `;
 
@@ -271,10 +285,10 @@ function layout(ctx, title, body, current) {
   if (u) {
     if (u.role === 'admin') {
       const n = db.prepare("SELECT COUNT(*) AS n FROM requests WHERE status IN ('offen','leon')").get().n;
-      items.push(['/', 'Aufgaben'], ['/wiederkehrend', 'Wiederkehrend'], ['/dienstplan', 'Dienstplan'], ['/zeiten', 'Zeiten'], ['/anfragen', n ? `Anfragen (${n})` : 'Anfragen'], ['/assistenz', 'Assistenz']);
+      items.push(['/', 'Aufgaben'], ['/wiederkehrend', 'Wiederkehrend'], ['/dienstplan', 'Dienstplan'], ['/zeiten', 'Zeiten'], ['/anfragen', n ? `Anfragen (${n})` : 'Anfragen'], ['/ocr', 'Texterkennung'], ['/assistenz', 'Assistenz']);
     } else {
       const n = db.prepare("SELECT COUNT(*) AS n FROM requests WHERE status = 'kollege' AND colleague_id = ?").get(u.id).n;
-      items.push(['/', 'Meine Aufgaben'], ['/zeiten', 'Meine Zeiten'], ['/dienstplan', 'Dienstplan'], ['/anfragen', n ? `Wünsche und Tausch (${n})` : 'Wünsche und Tausch']);
+      items.push(['/', 'Meine Aufgaben'], ['/zeiten', 'Meine Zeiten'], ['/dienstplan', 'Dienstplan'], ['/anfragen', n ? `Wünsche und Tausch (${n})` : 'Wünsche und Tausch'], ['/ocr', 'Texterkennung']);
     }
     items.push(['/konto', 'Mein Konto']);
   }
@@ -542,16 +556,19 @@ route('GET', '/dienstplan', { auth: true }, (ctx, req, res) => {
   let body = `<nav class="pager" aria-label="Monat wechseln"><a class="btn secondary" href="/dienstplan?monat=${prev}">Vormonat</a><strong>${esc(monthName)}</strong><a class="btn secondary" href="/dienstplan?monat=${next}">Folgemonat</a></nav>`;
   body += '<h2>Dienste</h2>';
   if (!shifts.length) body += '<p>In diesem Monat sind keine Dienste eingetragen.</p>';
-  for (const s of shifts) {
-    body += `<article class="card"><h3>${esc(fullDate(s.date))}: ${esc(s.name)}</h3>
-<p class="meta">${esc(shiftTime(s))}${s.note ? ` · ${esc(s.note)}` : ''}</p>
-<form method="post" action="/dienstplan/${s.id}/aendern">${csrfField(ctx)}<input type="hidden" name="monat" value="${month}">
-<div class="row"><div><label for="p${s.id}">Assistenz</label><select id="p${s.id}" name="user_id">${userOptions(s.user_id)}</select></div>
-<div><label for="b${s.id}">Beginn</label><input type="time" id="b${s.id}" name="start" value="${esc(s.start)}" required></div>
-<div><label for="e${s.id}">Ende</label><input type="time" id="e${s.id}" name="end" value="${esc(s.end)}" required></div></div>
-<label for="n${s.id}">Notiz (freiwillig)</label><input type="text" id="n${s.id}" name="note" value="${esc(s.note)}" maxlength="120">
-<button type="submit">Speichern</button>
-<button type="submit" class="danger" formaction="/dienstplan/${s.id}/loeschen">Dienst löschen</button></form></article>`;
+  if (shifts.length) {
+    body += '<table><thead><tr><th>Datum</th><th>Assistenz</th><th>Beginn</th><th>Ende</th><th>Notiz</th><th>Aktion</th></tr></thead><tbody>';
+    for (const s of shifts) {
+      const f = `f${s.id}`;
+      body += `<tr><td>${esc(fullDate(s.date))}<br><span class="meta">${esc(shiftTime(s))}</span>${s.act_start ? '<br><span class="tag">Zeiten erfasst</span>' : ''}</td>
+<td><select form="${f}" id="p${s.id}" name="user_id" aria-label="Assistenz am ${esc(fullDate(s.date))}">${userOptions(s.user_id)}</select></td>
+<td><input form="${f}" type="time" id="b${s.id}" name="start" value="${esc(s.start)}" required aria-label="Beginn am ${esc(fullDate(s.date))}"></td>
+<td><input form="${f}" type="time" id="e${s.id}" name="end" value="${esc(s.end)}" required aria-label="Ende am ${esc(fullDate(s.date))}"></td>
+<td><input form="${f}" type="text" id="n${s.id}" name="note" value="${esc(s.note)}" maxlength="120" aria-label="Notiz am ${esc(fullDate(s.date))}"></td>
+<td><form id="${f}" method="post" action="/dienstplan/${s.id}/aendern">${csrfField(ctx)}<input type="hidden" name="monat" value="${month}">
+<button type="submit">Speichern</button><button type="submit" class="danger" formaction="/dienstplan/${s.id}/loeschen">Löschen</button></form></td></tr>`;
+    }
+    body += '</tbody></table>';
   }
   if (shifts.length) {
     const st = shifts[0].start; const en = shifts[0].end;
@@ -1225,6 +1242,190 @@ route('POST', '/anfragen/(\\d+)/entscheiden', { auth: true, admin: true }, (ctx,
   redirect(res, '/anfragen');
 });
 
+// ---------- Texterkennung (lokal, Tesseract) ----------
+const { execFile } = require('node:child_process');
+const os = require('node:os');
+
+const OCR_MAX = 12 * 1024 * 1024;
+
+function parseMultipart(buf, boundary) {
+  const fields = new URLSearchParams();
+  let file = null;
+  const delim = Buffer.from(`--${boundary}`);
+  let pos = buf.indexOf(delim);
+  while (pos !== -1) {
+    const next = buf.indexOf(delim, pos + delim.length);
+    if (next === -1) break;
+    let part = buf.subarray(pos + delim.length, next);
+    if (part.subarray(0, 2).toString() === '--') break;
+    if (part.subarray(0, 2).toString() === '\r\n') part = part.subarray(2);
+    const sep = part.indexOf('\r\n\r\n');
+    if (sep !== -1) {
+      const head = part.subarray(0, sep).toString('utf8');
+      let body = part.subarray(sep + 4);
+      if (body.subarray(body.length - 2).toString() === '\r\n') body = body.subarray(0, body.length - 2);
+      const name = (head.match(/name="([^"]*)"/i) || [])[1];
+      const fname = (head.match(/filename="([^"]*)"/i) || [])[1];
+      if (name) {
+        if (fname !== undefined) { if (body.length) file = { name, filename: fname, data: Buffer.from(body) }; }
+        else fields.append(name, body.toString('utf8'));
+      }
+    }
+    pos = next;
+  }
+  return { fields, file };
+}
+
+function readRaw(req, max) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size > max) { reject(new Error('zu groß')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function imageKind(b) {
+  if (b.length > 8 && b[0] === 0x89 && b.subarray(1, 4).toString() === 'PNG') return 'png';
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
+  if (b.length > 4 && (b.subarray(0, 4).toString('hex') === '49492a00' || b.subarray(0, 4).toString('hex') === '4d4d002a')) return 'tif';
+  if (b.length > 2 && b.subarray(0, 2).toString() === 'BM') return 'bmp';
+  return null;
+}
+
+let tesseractOk = null;
+function tesseractAvailable() {
+  return new Promise((resolve) => {
+    if (tesseractOk !== null && tesseractOk) return resolve(true);
+    execFile('tesseract', ['--version'], { timeout: 10000 }, (err) => { tesseractOk = !err; resolve(tesseractOk); });
+  });
+}
+
+async function runOcr(data, kind) {
+  const f = path.join(os.tmpdir(), `ocr-${crypto.randomBytes(8).toString('hex')}.${kind}`);
+  fs.writeFileSync(f, data, { mode: 0o600 });
+  try {
+    return await new Promise((resolve, reject) => {
+      execFile('tesseract', [f, 'stdout', '-l', 'deu', '--psm', '6'], { timeout: 90000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+        if (err) reject(err); else resolve(String(stdout));
+      });
+    });
+  } finally {
+    try { fs.unlinkSync(f); } catch { /* schon weg */ }
+  }
+}
+
+// Zeilen mit Datum und zwei Uhrzeiten finden
+function findTimes(text, defaultYear) {
+  const out = [];
+  for (const raw of String(text).split('\n')) {
+    let line = raw.replace(/[|]/g, ' ');
+    const dm = line.match(/\b(\d{1,2})\.\s?(\d{1,2})\.(?:(\d{4})|(\d{2})(?![\d:]))?(?!\d)/);
+    if (!dm) continue;
+    let y = dm[3] ? Number(dm[3]) : dm[4] ? Number(dm[4]) : defaultYear;
+    if (y < 100) y += 2000;
+    const date = `${y}-${String(dm[2]).padStart(2, '0')}-${String(dm[1]).padStart(2, '0')}`;
+    if (!isDate(date)) continue;
+    line = line.replace(dm[0], ' ');
+    const times = [];
+    for (const t of line.matchAll(/\b([01]?\d|2[0-4])\s?[:;.]\s?([0-5]\d)\b/g)) {
+      const h = Number(t[1]); if (h === 24 && t[2] !== '00') continue;
+      times.push(`${String(h).padStart(2, '0')}:${t[2]}`);
+    }
+    if (times.length < 2) continue;
+    out.push({ date, from: times[0], to: times[1], line: raw.trim().slice(0, 120) });
+  }
+  return out;
+}
+
+function stampPlus(date, time, dayShift) {
+  const d = dayShift ? addDays(date, 1) : date;
+  return `${d}T${time === '24:00' ? '00:00' : time}`;
+}
+
+route('GET', '/ocr', { auth: true }, async (ctx, req, res) => {
+  const u = ctx.session.user;
+  const ok = await tesseractAvailable();
+  let body = `<p class="hint">Die Texterkennung läuft vollständig auf diesem Gerät. Das Bild wird nicht gespeichert und an niemanden gesendet. Nach der Erkennung ist es gelöscht, nur der erkannte Text erscheint hier auf der Seite.</p>`;
+  if (!ok) body += `<div class="flash error" role="alert">Tesseract ist im Moment nicht installiert. Die App installiert es beim Start. Das braucht kurz Internet. Starte die App in Umbrel einmal neu, wenn es dauerhaft fehlt.</div>`;
+  const who = u.role === 'admin'
+    ? `<label for="uid">Für welche Person?</label><select id="uid" name="user_id">${userOptions('')}</select>`
+    : `<input type="hidden" name="user_id" value="${u.id}">`;
+  body += `<form method="post" action="/ocr" enctype="multipart/form-data" class="card">${csrfField(ctx)}${who}
+<label for="img">Foto oder Scan eines Stundenzettels</label>
+<input type="file" id="img" name="img" accept="image/png,image/jpeg,image/tiff,image/bmp" required>
+<p class="meta">Erlaubt sind JPG, PNG, TIFF und BMP bis 12 MB. iPhone-Fotos im HEIC-Format bitte vorher als JPG speichern. PDFs gehen nicht.</p>
+<label for="jahr">Jahr, falls auf dem Zettel keins steht</label>
+<input type="number" id="jahr" name="jahr" value="${today().slice(0, 4)}" min="2020" max="2100" style="max-width:8rem">
+<button type="submit"${ok ? '' : ' disabled'}>Text erkennen</button></form>
+<p class="meta">Gelesen werden Zeilen mit einem Datum und zwei Uhrzeiten, zum Beispiel „05.12. 08:00 08:00“. Du prüfst jeden Vorschlag, bevor er übernommen wird.</p>`;
+  sendHtml(res, layout(ctx, 'Texterkennung', body, '/ocr'));
+});
+
+route('POST', '/ocr', { auth: true, noCsrf: true, multipart: true }, async (ctx, req, res) => {
+  const u = ctx.session.user;
+  const csrfGiven = Buffer.from(String(ctx.form.get('csrf') || '')); const csrfWant = Buffer.from(ctx.session.csrf);
+  if (csrfGiven.length !== csrfWant.length || !crypto.timingSafeEqual(csrfGiven, csrfWant)) {
+    return sendHtml(res, layout(ctx, 'Sitzung abgelaufen', '<p>Bitte lade die Seite neu und versuche es noch einmal.</p>', ''), 400);
+  }
+  const uid = u.role === 'admin' ? Number(ctx.form.get('user_id')) : u.id;
+  const target = db.prepare("SELECT id, name FROM users WHERE id = ? AND role = 'assistant' AND active = 1").get(uid);
+  const kind = ctx.file ? imageKind(ctx.file.data) : null;
+  if (!target || !kind) { setFlash(ctx, 'error', 'Bitte eine Person und ein Bild im Format JPG, PNG, TIFF oder BMP auswählen.'); return redirect(res, '/ocr'); }
+  if (!(await tesseractAvailable())) { setFlash(ctx, 'error', 'Die Texterkennung ist gerade nicht verfügbar.'); return redirect(res, '/ocr'); }
+  let text;
+  try { text = await runOcr(ctx.file.data, kind); } catch (e) { console.error('OCR', e.message); setFlash(ctx, 'error', 'Das Bild konnte nicht gelesen werden.'); return redirect(res, '/ocr'); }
+  ctx.file = null;
+  const year = Math.min(2100, Math.max(2020, Number(ctx.form.get('jahr')) || Number(today().slice(0, 4))));
+  const found = findTimes(text, year);
+  let body = `<p class="meta">Erkannt für <strong>${esc(target.name)}</strong>. Das Bild ist bereits gelöscht.</p>`;
+  if (found.length) {
+    body += `<form method="post" action="/ocr/uebernehmen">${csrfField(ctx)}<input type="hidden" name="user_id" value="${target.id}"><input type="hidden" name="n" value="${found.length}">
+<table><thead><tr><th>Übernehmen</th><th>Datum</th><th>Beginn</th><th>Ende</th><th>Pause (Min.)</th><th>Dienst im Plan</th><th>Gelesene Zeile</th></tr></thead><tbody>`;
+    found.forEach((f, i) => {
+      const next = f.to <= f.from;
+      const sh = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND date = ? ORDER BY start, id LIMIT 1').get(target.id, f.date);
+      body += `<tr><td><input type="checkbox" name="on${i}" value="1"${sh ? ' checked' : ''} aria-label="Zeile ${i + 1} übernehmen"></td>
+<td>${esc(fullDate(f.date))}</td>
+<td><input type="datetime-local" name="start${i}" value="${esc(stampPlus(f.date, f.from, false))}" aria-label="Beginn ${i + 1}"></td>
+<td><input type="datetime-local" name="end${i}" value="${esc(stampPlus(f.date, f.to, next))}" aria-label="Ende ${i + 1}"></td>
+<td><input type="number" name="pause${i}" value="0" min="0" max="1440" style="max-width:5rem" aria-label="Pause ${i + 1}"></td>
+<td>${sh ? esc(shiftLine(sh)) : '<span class="late">kein Dienst an diesem Tag</span>'}</td><td>${esc(f.line)}</td></tr>`;
+    });
+    body += `</tbody></table><button type="submit" class="good">Markierte Zeilen übernehmen</button></form>`;
+  } else {
+    body += `<div class="flash error" role="alert">Ich habe keine Zeile mit Datum und zwei Uhrzeiten gefunden. Ein gerades, gut beleuchtetes Foto hilft.</div>`;
+  }
+  body += `<h2>Erkannter Text</h2><pre class="ocr">${esc(text.trim() || '(nichts erkannt)')}</pre><p><a href="/ocr">Weiteres Bild erkennen</a></p>`;
+  sendHtml(res, layout(ctx, 'Texterkennung: Ergebnis', body, '/ocr'));
+});
+
+route('POST', '/ocr/uebernehmen', { auth: true }, (ctx, req, res) => {
+  const u = ctx.session.user;
+  const uid = u.role === 'admin' ? Number(ctx.form.get('user_id')) : u.id;
+  const n = Math.min(100, Number(ctx.form.get('n')) || 0);
+  let done = 0; const skipped = [];
+  for (let i = 0; i < n; i++) {
+    if (ctx.form.get(`on${i}`) !== '1') continue;
+    const a = clean(ctx.form.get(`start${i}`), 16); const e = clean(ctx.form.get(`end${i}`), 16);
+    const pause = intIn(ctx.form.get(`pause${i}`));
+    if (!isStamp(a) || !isStamp(e) || pause === null) { skipped.push(`Zeile ${i + 1}: ungültige Eingabe`); continue; }
+    const na = toStamp(a); const ne = toStamp(e);
+    const ist = Math.round((localToMs(ne) - localToMs(na)) / 60000);
+    if (ist <= 0 || ist > 72 * 60 || pause > ist) { skipped.push(`Zeile ${i + 1}: Zeiten passen nicht zusammen`); continue; }
+    const s = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND date = ? ORDER BY start, id LIMIT 1').get(uid, na.slice(0, 10));
+    if (!s) { skipped.push(`Zeile ${i + 1}: kein Dienst am ${deDate(na.slice(0, 10))}`); continue; }
+    if (u.role !== 'admin' && (s.confirmed || s.act_start)) { skipped.push(`Zeile ${i + 1}: für den ${deDate(s.date)} gibt es schon Zeiten`); continue; }
+    const before = `${s.act_start || '–'} bis ${s.act_end || '–'}, Pause ${s.pause_min}, Bereitschaft ${s.bereit_min}`;
+    db.prepare('UPDATE shifts SET act_start = ?, act_end = ?, pause_min = ?, confirmed = ? WHERE id = ?')
+      .run(na, ne, pause, u.role === 'admin' ? s.confirmed : 0, s.id);
+    logTime(s.id, u.id, 'Per Texterkennung übernommen', `vorher: ${before}; jetzt: ${na} bis ${ne}, Pause ${pause}`);
+    done++;
+  }
+  setFlash(ctx, skipped.length ? 'error' : 'ok', `${done} Dienst(e) übernommen.${skipped.length ? ' Nicht übernommen: ' + skipped.join('; ') + '.' : ''}`);
+  redirect(res, '/zeiten');
+});
+
 // ---------- Server ----------
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -1243,7 +1444,15 @@ const server = http.createServer(async (req, res) => {
     const session = getSession(req);
     const ctx = { session, flash: null, form: new URLSearchParams() };
     if (session && session.flash) { ctx.flash = session.flash; db.prepare('UPDATE sessions SET flash = NULL WHERE token = ?').run(session.token); }
-    if (req.method === 'POST') ctx.form = new URLSearchParams(await readBody(req));
+    if (req.method === 'POST') {
+      const ct = String(req.headers['content-type'] || '');
+      if (url.pathname === '/ocr' && ct.startsWith('multipart/form-data')) {
+        const bnd = (ct.match(/boundary=("?)([^";]+)\1/) || [])[2];
+        if (!bnd) return sendHtml(res, '<!doctype html><meta charset="utf-8"><p>Ungültige Anfrage.</p>', 400);
+        const parsed = parseMultipart(await readRaw(req, OCR_MAX + 65536), bnd);
+        ctx.form = parsed.fields; ctx.file = parsed.file;
+      } else ctx.form = new URLSearchParams(await readBody(req));
+    }
 
     for (const r of routes) {
       if (r.method !== req.method) continue;
@@ -1262,7 +1471,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
       if (session) tick();
-      return r.handler(ctx, req, res, m);
+      return await r.handler(ctx, req, res, m);
     }
     if (!hasUsers) return redirect(res, '/einrichten');
     sendHtml(res, layout(ctx, 'Seite nicht gefunden', '<p>Diese Seite gibt es nicht. <a href="/">Zur Startseite</a></p>', ''), 404);
