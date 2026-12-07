@@ -90,6 +90,7 @@ function addInterval(d, unit, every) {
   if (unit === 'weeks') return addDays(d, 7 * every);
   return addMonths(d, every);
 }
+const shiftTime = (s) => `${s.start} bis ${s.end} Uhr${s.end <= s.start ? ' am Folgetag' : ''}`;
 const deDate = (d) => d.split('-').reverse().join('.');
 const weekdayShort = (d) => new Intl.DateTimeFormat('de-DE', { weekday: 'short', timeZone: 'UTC' }).format(parseDate(d));
 const weekdayLong = (d) => new Intl.DateTimeFormat('de-DE', { weekday: 'long', timeZone: 'UTC' }).format(parseDate(d));
@@ -328,7 +329,7 @@ ${k.note ? `<p class="hint"><strong>Hinweis von Leon:</strong> ${esc(k.note)}</p
 <button type="submit" class="good">Erledigt</button></form></article>`;
   }
   body += '<h2>Deine nächsten Dienste</h2>';
-  body += next.length ? `<ul>${next.map((s) => `<li>${esc(fullDate(s.date))}, ${esc(s.start)} bis ${esc(s.end)} Uhr${s.note ? ` (${esc(s.note)})` : ''}</li>`).join('')}</ul>` : '<p>Im Dienstplan stehen noch keine Dienste für dich.</p>';
+  body += next.length ? `<ul>${next.map((s) => `<li>${esc(fullDate(s.date))}, ${esc(shiftTime(s))}${s.note ? ` (${esc(s.note)})` : ''}</li>`).join('')}</ul>` : '<p>Im Dienstplan stehen noch keine Dienste für dich.</p>';
   if (doneList.length) {
     body += '<h2>Zuletzt von dir erledigt</h2><ul>' + doneList.map((k) =>
       `<li>${esc(k.title)} – ${esc(k.done_at)}${k.remark ? `, Bemerkung: ${esc(k.remark)}` : ''}</li>`).join('') + '</ul>';
@@ -500,16 +501,24 @@ route('GET', '/dienstplan', { auth: true, admin: true }, (ctx, req, res) => {
   let body = `<nav class="pager" aria-label="Monat wechseln"><a class="btn secondary" href="/dienstplan?monat=${prev}">Vormonat</a><strong>${esc(monthName)}</strong><a class="btn secondary" href="/dienstplan?monat=${next}">Folgemonat</a></nav>`;
   body += '<h2>Dienste</h2>';
   if (!shifts.length) body += '<p>In diesem Monat sind keine Dienste eingetragen.</p>';
-  else {
-    body += '<table><caption class="meta">Dienste im Monat</caption><thead><tr><th scope="col">Tag</th><th scope="col">Zeit</th><th scope="col">Assistenz</th><th scope="col">Ändern</th></tr></thead><tbody>';
-    for (const s of shifts) {
-      body += `<tr><td>${esc(fullDate(s.date))}</td><td>${esc(s.start)} bis ${esc(s.end)}</td><td>${esc(s.name)}${s.note ? `<br><span class="meta">${esc(s.note)}</span>` : ''}</td>
-<td><form method="post" action="/dienstplan/${s.id}/aendern">${csrfField(ctx)}<input type="hidden" name="monat" value="${month}">
-<label for="s${s.id}" class="meta" style="margin:0">Neue Person</label><select id="s${s.id}" name="user_id">${userOptions(s.user_id)}</select>
-<button type="submit" class="secondary">Übernehmen</button>
-<button type="submit" class="danger" formaction="/dienstplan/${s.id}/loeschen">Dienst löschen</button></form></td></tr>`;
-    }
-    body += '</tbody></table>';
+  for (const s of shifts) {
+    body += `<article class="card"><h3>${esc(fullDate(s.date))}: ${esc(s.name)}</h3>
+<p class="meta">${esc(shiftTime(s))}${s.note ? ` · ${esc(s.note)}` : ''}</p>
+<form method="post" action="/dienstplan/${s.id}/aendern">${csrfField(ctx)}<input type="hidden" name="monat" value="${month}">
+<div class="row"><div><label for="p${s.id}">Assistenz</label><select id="p${s.id}" name="user_id">${userOptions(s.user_id)}</select></div>
+<div><label for="b${s.id}">Beginn</label><input type="time" id="b${s.id}" name="start" value="${esc(s.start)}" required></div>
+<div><label for="e${s.id}">Ende</label><input type="time" id="e${s.id}" name="end" value="${esc(s.end)}" required></div></div>
+<label for="n${s.id}">Notiz (freiwillig)</label><input type="text" id="n${s.id}" name="note" value="${esc(s.note)}" maxlength="120">
+<button type="submit">Speichern</button>
+<button type="submit" class="danger" formaction="/dienstplan/${s.id}/loeschen">Dienst löschen</button></form></article>`;
+  }
+  if (shifts.length) {
+    const st = shifts[0].start; const en = shifts[0].end;
+    body += `<h2>Uhrzeiten aller Dienste im ${esc(monthName)} ändern</h2><form method="post" action="/dienstplan/zeiten" class="card">${csrfField(ctx)}<input type="hidden" name="monat" value="${month}">
+<div class="row"><div><label for="z-start">Beginn</label><input type="time" id="z-start" name="start" value="${esc(st)}" required></div>
+<div><label for="z-end">Ende</label><input type="time" id="z-end" name="end" value="${esc(en)}" required></div></div>
+<p class="meta">Ist das Ende gleich oder früher als der Beginn, endet der Dienst am Folgetag (zum Beispiel 08:00 bis 08:00 für 24 Stunden).</p>
+<button type="submit">Für alle Dienste im Monat übernehmen</button></form>`;
   }
   const days = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
   body += `<h2>Dienst eintragen</h2><form method="post" action="/dienstplan/neu" class="card">${csrfField(ctx)}<input type="hidden" name="monat" value="${month}">
@@ -519,7 +528,8 @@ route('GET', '/dienstplan', { auth: true, admin: true }, (ctx, req, res) => {
 <fieldset class="check"><legend>An diesen Wochentagen (nur bei einem Zeitraum wichtig)</legend>${days.map((n, i) =>
     `<label><input type="checkbox" name="wd" value="${i}" checked> ${n}</label>`).join('')}</fieldset>
 <div class="row"><div><label for="d-start">Beginn</label><input type="time" id="d-start" name="start" value="08:00" required></div>
-<div><label for="d-end">Ende</label><input type="time" id="d-end" name="end" value="16:00" required></div></div>
+<div><label for="d-end">Ende</label><input type="time" id="d-end" name="end" value="08:00" required></div></div>
+<p class="meta">Ein Dienst dauert 24 Stunden, wenn Ende und Beginn gleich sind. Das Ende liegt dann am Folgetag. Die Zeiten kannst du pro Dienst oder für den ganzen Monat später ändern.</p>
 <label for="d-note">Notiz (freiwillig)</label><input type="text" id="d-note" name="note" maxlength="120">
 <button type="submit">Eintragen</button></form>`;
   sendHtml(res, layout(ctx, 'Dienstplan', body, '/dienstplan'));
@@ -552,11 +562,26 @@ route('POST', '/dienstplan/neu', { auth: true, admin: true }, (ctx, req, res) =>
   redirect(res, back);
 });
 route('POST', '/dienstplan/(\\d+)/aendern', { auth: true, admin: true }, (ctx, req, res, m) => {
+  const id = Number(m[1]);
+  const sh = db.prepare('SELECT * FROM shifts WHERE id = ?').get(id);
   const uid = Number(ctx.form.get('user_id'));
-  if (db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'assistant' AND active = 1").get(uid)) {
-    db.prepare('UPDATE shifts SET user_id = ? WHERE id = ?').run(uid, Number(m[1]));
-    setFlash(ctx, 'ok', 'Dienst geändert. Automatisch zugewiesene Aufgaben folgen dem Plan.');
-  }
+  const start = ctx.form.has('start') ? clean(ctx.form.get('start'), 5) : sh && sh.start;
+  const end = ctx.form.has('end') ? clean(ctx.form.get('end'), 5) : sh && sh.end;
+  const note = ctx.form.has('note') ? clean(ctx.form.get('note'), 120) : sh && sh.note;
+  if (!sh || !isTime(start) || !isTime(end)) { setFlash(ctx, 'error', 'Bitte gültige Uhrzeiten angeben.'); return redirect(res, monthBack(ctx)); }
+  const person = db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'assistant' AND active = 1").get(uid) ? uid : sh.user_id;
+  db.prepare('UPDATE shifts SET user_id = ?, start = ?, "end" = ?, note = ? WHERE id = ?').run(person, start, end, note, id);
+  setFlash(ctx, 'ok', 'Dienst gespeichert. Automatisch zugewiesene Aufgaben folgen dem Plan.');
+  redirect(res, monthBack(ctx));
+});
+route('POST', '/dienstplan/zeiten', { auth: true, admin: true }, (ctx, req, res) => {
+  const start = clean(ctx.form.get('start'), 5);
+  const end = clean(ctx.form.get('end'), 5);
+  const month = clean(ctx.form.get('monat'), 7);
+  if (!isTime(start) || !isTime(end) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) { setFlash(ctx, 'error', 'Bitte gültige Uhrzeiten angeben.'); return redirect(res, monthBack(ctx)); }
+  const first = `${month}-01`;
+  const r = db.prepare('UPDATE shifts SET start = ?, "end" = ? WHERE date >= ? AND date < ?').run(start, end, first, addMonths(first, 1));
+  setFlash(ctx, 'ok', `Uhrzeiten bei ${r.changes} ${r.changes === 1 ? 'Dienst' : 'Diensten'} geändert.`);
   redirect(res, monthBack(ctx));
 });
 route('POST', '/dienstplan/(\\d+)/loeschen', { auth: true, admin: true }, (ctx, req, res, m) => {

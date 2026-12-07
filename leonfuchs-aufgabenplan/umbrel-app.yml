@@ -2,7 +2,7 @@ manifestVersion: 1
 id: leonfuchs-aufgabenplan
 category: files
 name: Aufgabenplan
-version: "1.0.0"
+version: "1.0.1"
 tagline: Dienstplan und wiederkehrende Aufgaben für die Assistenz
 description: >-
   Kleine Web-App für den eigenen Haushalt. Der Verwalter legt Konten für die Assistenz an,
@@ -21,6 +21,6 @@ gallery: []
 path: ""
 defaultUsername: ""
 defaultPassword: ""
-releaseNotes: Erste Version.
+releaseNotes: Dienste dauern standardmäßig 24 Stunden. Uhrzeiten lassen sich pro Dienst und für den ganzen Monat ändern.
 submitter: Leon Fuchs
 submission: ""
