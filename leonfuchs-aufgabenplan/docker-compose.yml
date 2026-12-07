@@ -21,5 +21,6 @@ services:
       DB_PATH: /data/app.db
       TZ: Europe/Berlin
     volumes:
-      - ${APP_DATA_DIR}/server.js:/app/server.js:ro
+      # Umbrel kopiert bei Updates nur docker-compose.yml und den Ordner hooks. Darum liegt die Programmdatei dort.
+      - ${APP_DATA_DIR}/hooks/server.js:/app/server.js:ro
       - ${APP_DATA_DIR}/data:/data

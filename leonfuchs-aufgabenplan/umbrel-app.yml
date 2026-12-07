@@ -2,7 +2,7 @@ manifestVersion: 1
 id: leonfuchs-aufgabenplan
 category: files
 name: Aufgabenplan
-version: "1.2.0"
+version: "1.2.1"
 tagline: Aufgaben, Dienstplan und Zeiterfassung für die Assistenz
 description: >-
   Kleine Web-App für den eigenen Haushalt. Der Verwalter legt Konten für die Assistenz an,
