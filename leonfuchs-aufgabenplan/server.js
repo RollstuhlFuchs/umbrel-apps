@@ -6,6 +6,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { DatabaseSync } = require('node:sqlite');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -64,7 +65,36 @@ CREATE TABLE IF NOT EXISTS tasks (
   remark TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, due);
+CREATE TABLE IF NOT EXISTS time_log (
+  id INTEGER PRIMARY KEY,
+  shift_id INTEGER NOT NULL REFERENCES shifts(id) ON DELETE CASCADE,
+  actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  at TEXT NOT NULL,
+  action TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS requests (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('wunsch','tausch')),
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  date TEXT,
+  wish TEXT,
+  shift_id INTEGER REFERENCES shifts(id) ON DELETE SET NULL,
+  counter_shift_id INTEGER REFERENCES shifts(id) ON DELETE SET NULL,
+  colleague_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  reply TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
 `);
+{
+  const have = db.prepare('PRAGMA table_info(shifts)').all().map((c) => c.name);
+  for (const [n, def] of [['act_start', 'TEXT'], ['act_end', 'TEXT'], ['pause_min', 'INTEGER NOT NULL DEFAULT 0'], ['bereit_min', 'INTEGER NOT NULL DEFAULT 0'], ['time_note', "TEXT NOT NULL DEFAULT ''"], ['confirmed', 'INTEGER NOT NULL DEFAULT 0']]) {
+    if (!have.includes(n)) db.exec(`ALTER TABLE shifts ADD COLUMN ${n} ${def}`);
+  }
+}
 
 // ---------- Datum ----------
 function today() {
@@ -209,7 +239,7 @@ h3{font-size:1.15rem;margin:0 0 .25rem}
 .meta{color:var(--muted);margin:.1rem 0}
 .hint{border-left:5px solid var(--accent);padding:.25rem .75rem;margin:.5rem 0;background:#fff}
 label{display:block;font-weight:600;margin:.75rem 0 .25rem}
-input[type=text],input[type=password],input[type=date],input[type=time],input[type=number],select,textarea{width:100%;max-width:32rem;font:inherit;padding:.55rem .6rem;border:2px solid var(--line);border-radius:.4rem;background:#fff;color:var(--fg);min-height:2.75rem}
+input[type=text],input[type=password],input[type=date],input[type=datetime-local],input[type=time],input[type=number],select,textarea{width:100%;max-width:32rem;font:inherit;padding:.55rem .6rem;border:2px solid var(--line);border-radius:.4rem;background:#fff;color:var(--fg);min-height:2.75rem}
 textarea{min-height:5rem}
 .row{display:flex;flex-wrap:wrap;gap:1rem}
 .row>div{flex:1 1 11rem}
@@ -230,7 +260,7 @@ button.good{background:var(--ok);border-color:var(--ok)}
 table{border-collapse:collapse;width:100%}
 th,td{text-align:left;border-bottom:1px solid var(--line);padding:.5rem .4rem;vertical-align:top}
 @media (prefers-color-scheme:dark){:root{--fg:#f2f2f2;--bg:#111;--muted:#c4c4c4;--line:#8a8a8a;--accent:#7db7f0;--accent-fg:#06233f;--ok:#6fd39a;--bad:#ff8f8f;--card:#1c1f22}
-input[type=text],input[type=password],input[type=date],input[type=time],input[type=number],select,textarea,.hint,.tag,button.secondary,button.danger{background:#111;color:var(--fg)}
+input[type=text],input[type=password],input[type=date],input[type=datetime-local],input[type=time],input[type=number],select,textarea,.hint,.tag,button.secondary,button.danger{background:#111;color:var(--fg)}
 header.site{background:#16324f;color:#fff}nav a,nav button{color:#fff;border-color:#fff}nav a[aria-current=page]{background:#fff;color:#16324f}
 .flash{background:#14291d}.flash.error{background:#341616}}
 `;
@@ -240,9 +270,11 @@ function layout(ctx, title, body, current) {
   const items = [];
   if (u) {
     if (u.role === 'admin') {
-      items.push(['/', 'Aufgaben'], ['/wiederkehrend', 'Wiederkehrend'], ['/dienstplan', 'Dienstplan'], ['/assistenz', 'Assistenz']);
+      const n = db.prepare("SELECT COUNT(*) AS n FROM requests WHERE status IN ('offen','leon')").get().n;
+      items.push(['/', 'Aufgaben'], ['/wiederkehrend', 'Wiederkehrend'], ['/dienstplan', 'Dienstplan'], ['/zeiten', 'Zeiten'], ['/anfragen', n ? `Anfragen (${n})` : 'Anfragen'], ['/assistenz', 'Assistenz']);
     } else {
-      items.push(['/', 'Meine Aufgaben']);
+      const n = db.prepare("SELECT COUNT(*) AS n FROM requests WHERE status = 'kollege' AND colleague_id = ?").get(u.id).n;
+      items.push(['/', 'Meine Aufgaben'], ['/zeiten', 'Meine Zeiten'], ['/dienstplan', 'Dienstplan'], ['/anfragen', n ? `Wünsche und Tausch (${n})` : 'Wünsche und Tausch']);
     }
     items.push(['/konto', 'Mein Konto']);
   }
@@ -317,7 +349,7 @@ route('GET', '/', { auth: true }, (ctx, req, res) => {
   const t = today();
   const next = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND date >= ? ORDER BY date, start LIMIT 5').all(u.id, t);
   const doneList = db.prepare("SELECT * FROM tasks WHERE status = 'done' AND done_by = ? ORDER BY id DESC LIMIT 8").all(u.id);
-  let body = '<h2>Offene Aufgaben für dich</h2>';
+  let body = stampCard(ctx, u) + '<h2>Offene Aufgaben für dich</h2>';
   if (!mine.length) body += '<p>Im Moment ist nichts für dich offen.</p>';
   for (const k of mine) {
     const late = k.due < t;
@@ -488,8 +520,17 @@ route('POST', '/wiederkehrend/(\\d+)/loeschen', { auth: true, admin: true }, (ct
 });
 
 // ----- Dienstplan -----
-route('GET', '/dienstplan', { auth: true, admin: true }, (ctx, req, res) => {
+route('GET', '/dienstplan', { auth: true }, (ctx, req, res) => {
   const q = new URL(req.url, 'http://x').searchParams.get('monat');
+  if (ctx.session.user.role !== 'admin') {
+    const month = monthOf(q);
+    const first = `${month}-01`;
+    const list = db.prepare('SELECT s.*, u.name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.date >= ? AND s.date < ? ORDER BY s.date, s.start, s.id').all(first, addMonths(first, 1));
+    let b = monthNav('/dienstplan', month);
+    b += list.length ? `<ul>${list.map((s) => `<li${s.user_id === ctx.session.user.id ? ' style="font-weight:700"' : ''}>${esc(fullDate(s.date))}, ${esc(shiftTime(s))}: ${esc(s.name)}${s.user_id === ctx.session.user.id ? ' (du)' : ''}</li>`).join('')}</ul>` : '<p>In diesem Monat sind keine Dienste eingetragen.</p>';
+    b += '<p><a href="/anfragen">Wunsch äußern oder Dienst tauschen</a></p>';
+    return sendHtml(res, layout(ctx, 'Dienstplan', b, '/dienstplan'));
+  }
   const t = today();
   const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(q || '') ? q : t.slice(0, 7);
   const first = `${month}-01`;
@@ -519,6 +560,10 @@ route('GET', '/dienstplan', { auth: true, admin: true }, (ctx, req, res) => {
 <div><label for="z-end">Ende</label><input type="time" id="z-end" name="end" value="${esc(en)}" required></div></div>
 <p class="meta">Ist das Ende gleich oder früher als der Beginn, endet der Dienst am Folgetag (zum Beispiel 08:00 bis 08:00 für 24 Stunden).</p>
 <button type="submit">Für alle Dienste im Monat übernehmen</button></form>`;
+  }
+  const wishes = db.prepare("SELECT r.*, u.name FROM requests r JOIN users u ON u.id = r.user_id WHERE r.kind = 'wunsch' AND r.date >= ? AND r.date < ? AND r.status != 'zurueck' ORDER BY r.date, r.id").all(first, addMonths(first, 1));
+  if (wishes.length) {
+    body += `<h2>Wünsche der Assistenz in diesem Monat</h2><ul>${wishes.map((w) => `<li>${esc(fullDate(w.date))}: ${esc(w.name)} möchte ${w.wish === 'frei' ? 'frei haben' : 'Dienst haben'}${w.note ? ` (${esc(w.note)})` : ''} – ${esc(REQ_STATUS[w.status])}</li>`).join('')}</ul><p><a href="/anfragen">Zu den Anfragen</a></p>`;
   }
   const days = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
   body += `<h2>Dienst eintragen</h2><form method="post" action="/dienstplan/neu" class="card">${csrfField(ctx)}<input type="hidden" name="monat" value="${month}">
@@ -585,6 +630,8 @@ route('POST', '/dienstplan/zeiten', { auth: true, admin: true }, (ctx, req, res)
   redirect(res, monthBack(ctx));
 });
 route('POST', '/dienstplan/(\\d+)/loeschen', { auth: true, admin: true }, (ctx, req, res, m) => {
+  const sh = db.prepare('SELECT act_start FROM shifts WHERE id = ?').get(Number(m[1]));
+  if (sh && sh.act_start) { setFlash(ctx, 'error', 'Zu diesem Dienst gibt es schon erfasste Zeiten. Er kann nicht gelöscht werden.'); return redirect(res, monthBack(ctx)); }
   db.prepare('DELETE FROM shifts WHERE id = ?').run(Number(m[1]));
   setFlash(ctx, 'ok', 'Dienst gelöscht.');
   redirect(res, monthBack(ctx));
@@ -716,6 +763,466 @@ route('POST', '/einrichten', { auth: false, noCsrf: true }, (ctx, req, res) => {
   ins.run('Kaffeemaschine reinigen', 'months', 3, '2027-02-15');
   ins.run('Geschirrspüler reinigen', 'months', 3, '2026-12-28');
   redirect(res, '/', { 'Set-Cookie': cookieHeader(createSession(Number(r.lastInsertRowid)), SESSION_DAYS * 86400) });
+});
+
+// ---------- Zeiterfassung ----------
+const pad2 = (n) => String(n).padStart(2, '0');
+function wallAsUtc(ms) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(ms));
+  const o = {};
+  for (const p of parts) o[p.type] = p.value;
+  return Date.UTC(+o.year, +o.month - 1, +o.day, +o.hour, +o.minute, +o.second);
+}
+const offsetMs = (ms) => wallAsUtc(Math.floor(ms / 1000) * 1000) - Math.floor(ms / 1000) * 1000;
+function localToMs(str) { // 'YYYY-MM-DD HH:MM' in Berliner Zeit
+  const [d, t] = str.split(/[ T]/);
+  const [y, m, dd] = d.split('-').map(Number);
+  const [h, mi] = t.split(':').map(Number);
+  const wall = Date.UTC(y, m - 1, dd, h, mi);
+  let ms = wall - offsetMs(wall);
+  ms = wall - offsetMs(ms);
+  return ms;
+}
+const isStamp = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}[ T]([01]\d|2[0-3]):[0-5]\d$/.test(s) && isDate(s.slice(0, 10));
+const toStamp = (s) => s.replace('T', ' ');
+const hhmm = (min) => `${min < 0 ? '-' : ''}${Math.floor(Math.abs(min) / 60)}:${pad2(Math.abs(min) % 60)}`;
+const hhmmSigned = (min) => (min > 0 ? '+' : '') + hhmm(min);
+const dec = (min) => Math.round((min / 60) * 100) / 100;
+const decText = (min) => dec(min).toFixed(2).replace('.', ',');
+const stampShort = (s) => (s ? `${s.slice(8, 10)}.${s.slice(5, 7)}. ${s.slice(11, 16)}` : '');
+function planMinutes(s) {
+  const endDate = s.end <= s.start ? addDays(s.date, 1) : s.date;
+  return Math.round((localToMs(`${endDate} ${s.end}`) - localToMs(`${s.date} ${s.start}`)) / 60000);
+}
+function rowCalc(s) {
+  const soll = planMinutes(s);
+  if (s.act_start && s.act_end) {
+    const ist = Math.round((localToMs(s.act_end) - localToMs(s.act_start)) / 60000);
+    return { soll, ist, netto: ist - s.pause_min - s.bereit_min, abw: ist - soll, done: true };
+  }
+  return { soll, ist: null, netto: null, abw: null, done: false };
+}
+function logTime(shiftId, actorId, action, detail = '') {
+  db.prepare('INSERT INTO time_log (shift_id, actor_id, at, action, detail) VALUES (?, ?, ?, ?, ?)').run(shiftId, actorId, nowText(), action, detail);
+}
+const intIn = (v, max = 1440) => { const n = Number(String(v ?? '').trim() === '' ? 0 : v); return Number.isInteger(n) && n >= 0 && n <= max ? n : null; };
+const monthOf = (q) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(q || '') ? q : today().slice(0, 7));
+const monthLabel = (m) => new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(parseDate(`${m}-01`));
+function monthNav(base, month, extra = '') {
+  const first = `${month}-01`;
+  return `<nav class="pager noprint" aria-label="Monat wechseln"><a class="btn secondary" href="${base}?monat=${addMonths(first, -1).slice(0, 7)}${extra}">Vormonat</a><strong>${esc(monthLabel(month))}</strong><a class="btn secondary" href="${base}?monat=${addMonths(first, 1).slice(0, 7)}${extra}">Folgemonat</a></nav>`;
+}
+const shiftLine = (s) => `${fullDate(s.date)}, ${shiftTime(s)}`;
+
+function stampCard(ctx, u) {
+  const t = today();
+  const running = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND act_start IS NOT NULL AND act_end IS NULL ORDER BY date DESC LIMIT 1').get(u.id);
+  if (running) {
+    return `<section class="card" aria-labelledby="zk"><h2 id="zk" style="margin-top:0">Dein Dienst läuft</h2>
+<p>Begonnen am ${esc(stampShort(running.act_start))} Uhr (geplant: ${esc(shiftLine(running))}).</p>
+<form method="post" action="/zeit/${running.id}/gehen">${csrfField(ctx)}
+<div class="row"><div><label for="g-pause">Pausen insgesamt (Minuten)</label><input type="number" id="g-pause" name="pause_min" min="0" max="1440" value="0"></div>
+<div><label for="g-bereit">Bereitschaft insgesamt (Minuten)</label><input type="number" id="g-bereit" name="bereit_min" min="0" max="1440" value="0"></div></div>
+<label for="g-note">Bemerkung zum Dienst (freiwillig)</label><textarea id="g-note" name="time_note" maxlength="500"></textarea>
+<button type="submit" class="good">Dienst beenden</button></form></section>`;
+  }
+  const sh = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND date = ? AND act_start IS NULL ORDER BY start, id LIMIT 1').get(u.id, t);
+  if (sh) {
+    return `<section class="card" aria-labelledby="zk"><h2 id="zk" style="margin-top:0">Heute: dein Dienst</h2>
+<p>${esc(shiftLine(sh))}</p>
+<form method="post" action="/zeit/${sh.id}/kommen">${csrfField(ctx)}<button type="submit" class="good">Dienst beginnen</button></form></section>`;
+  }
+  return `<section class="card" aria-labelledby="zk"><h2 id="zk" style="margin-top:0">Zeiterfassung</h2><p>Heute ist kein Dienst für dich eingetragen oder er ist schon erfasst. Fehlende Zeiten kannst du unter <a href="/zeiten">Meine Zeiten</a> nachtragen.</p></section>`;
+}
+
+route('POST', '/zeit/(\\d+)/kommen', { auth: true }, (ctx, req, res, m) => {
+  const u = ctx.session.user;
+  const s = db.prepare('SELECT * FROM shifts WHERE id = ?').get(Number(m[1]));
+  if (!s || s.user_id !== u.id || s.date !== today() || s.act_start) { setFlash(ctx, 'error', 'Diesen Dienst kannst du jetzt nicht beginnen.'); return redirect(res, '/'); }
+  if (db.prepare('SELECT 1 FROM shifts WHERE user_id = ? AND act_start IS NOT NULL AND act_end IS NULL').get(u.id)) { setFlash(ctx, 'error', 'Es läuft schon ein Dienst. Bitte beende ihn zuerst.'); return redirect(res, '/'); }
+  const now = nowText();
+  db.prepare('UPDATE shifts SET act_start = ? WHERE id = ?').run(now, s.id);
+  logTime(s.id, u.id, 'Dienst begonnen', now);
+  setFlash(ctx, 'ok', `Dienst begonnen um ${now.slice(11)} Uhr.`);
+  redirect(res, '/');
+});
+route('POST', '/zeit/(\\d+)/gehen', { auth: true }, (ctx, req, res, m) => {
+  const u = ctx.session.user;
+  const s = db.prepare('SELECT * FROM shifts WHERE id = ?').get(Number(m[1]));
+  if (!s || s.user_id !== u.id || !s.act_start || s.act_end) { setFlash(ctx, 'error', 'Dieser Dienst läuft nicht.'); return redirect(res, '/'); }
+  const pause = intIn(ctx.form.get('pause_min'));
+  const bereit = intIn(ctx.form.get('bereit_min'));
+  const now = nowText();
+  const ist = Math.round((localToMs(now) - localToMs(s.act_start)) / 60000);
+  if (pause === null || bereit === null || pause + bereit > ist) { setFlash(ctx, 'error', 'Bitte Pause und Bereitschaft prüfen. Zusammen dürfen sie nicht länger sein als der Dienst.'); return redirect(res, '/'); }
+  db.prepare('UPDATE shifts SET act_end = ?, pause_min = ?, bereit_min = ?, time_note = ? WHERE id = ?').run(now, pause, bereit, clean(ctx.form.get('time_note')), s.id);
+  logTime(s.id, u.id, 'Dienst beendet', `${now}, Pause ${pause} Min, Bereitschaft ${bereit} Min`);
+  setFlash(ctx, 'ok', `Dienst beendet um ${now.slice(11)} Uhr. Gesamtdauer ${hhmm(ist)} Stunden.`);
+  redirect(res, '/');
+});
+
+route('POST', '/zeit/(\\d+)/speichern', { auth: true }, (ctx, req, res, m) => {
+  const u = ctx.session.user;
+  const s = db.prepare('SELECT * FROM shifts WHERE id = ?').get(Number(m[1]));
+  const back = `/zeiten?monat=${s ? s.date.slice(0, 7) : today().slice(0, 7)}`;
+  if (!s || (u.role !== 'admin' && (s.user_id !== u.id || s.confirmed))) { setFlash(ctx, 'error', 'Das kannst du nicht ändern. Bestätigte Zeiten ändert nur Leon.'); return redirect(res, back); }
+  const a = clean(ctx.form.get('act_start'), 16); const e = clean(ctx.form.get('act_end'), 16);
+  const pause = intIn(ctx.form.get('pause_min')); const bereit = intIn(ctx.form.get('bereit_min'));
+  const note = clean(ctx.form.get('time_note'));
+  if (pause === null || bereit === null) { setFlash(ctx, 'error', 'Pause und Bereitschaft bitte in Minuten angeben.'); return redirect(res, back); }
+  let na = null; let ne = null;
+  if (a || e) {
+    if (!isStamp(a) || !isStamp(e)) { setFlash(ctx, 'error', 'Bitte Beginn und Ende mit Datum und Uhrzeit ausfüllen, oder beides leer lassen.'); return redirect(res, back); }
+    na = toStamp(a); ne = toStamp(e);
+    const ist = Math.round((localToMs(ne) - localToMs(na)) / 60000);
+    if (ist <= 0 || ist > 72 * 60 || pause + bereit > ist) { setFlash(ctx, 'error', 'Die Zeiten passen nicht zusammen. Das Ende muss nach dem Beginn liegen, Pause und Bereitschaft dürfen nicht länger sein als der Dienst.'); return redirect(res, back); }
+  }
+  const before = `${s.act_start || '–'} bis ${s.act_end || '–'}, Pause ${s.pause_min}, Bereitschaft ${s.bereit_min}`;
+  db.prepare('UPDATE shifts SET act_start = ?, act_end = ?, pause_min = ?, bereit_min = ?, time_note = ?, confirmed = ? WHERE id = ?')
+    .run(na, ne, pause, bereit, note, u.role === 'admin' ? s.confirmed : 0, s.id);
+  logTime(s.id, u.id, u.role === 'admin' ? 'Von Leon geändert' : 'Von der Assistenz nachgetragen', `vorher: ${before}; jetzt: ${na || '–'} bis ${ne || '–'}, Pause ${pause}, Bereitschaft ${bereit}`);
+  setFlash(ctx, 'ok', 'Zeiten gespeichert.');
+  redirect(res, back);
+});
+route('POST', '/zeit/(\\d+)/bestaetigen', { auth: true, admin: true }, (ctx, req, res, m) => {
+  const s = db.prepare('SELECT * FROM shifts WHERE id = ?').get(Number(m[1]));
+  if (s && s.act_end) { db.prepare('UPDATE shifts SET confirmed = 1 WHERE id = ?').run(s.id); logTime(s.id, ctx.session.user.id, 'Bestätigt'); setFlash(ctx, 'ok', 'Bestätigt.'); }
+  redirect(res, `/zeiten?monat=${s ? s.date.slice(0, 7) : today().slice(0, 7)}`);
+});
+route('POST', '/zeit/(\\d+)/freigeben', { auth: true, admin: true }, (ctx, req, res, m) => {
+  const s = db.prepare('SELECT * FROM shifts WHERE id = ?').get(Number(m[1]));
+  if (s) { db.prepare('UPDATE shifts SET confirmed = 0 WHERE id = ?').run(s.id); logTime(s.id, ctx.session.user.id, 'Bestätigung aufgehoben'); setFlash(ctx, 'ok', 'Bestätigung aufgehoben.'); }
+  redirect(res, `/zeiten?monat=${s ? s.date.slice(0, 7) : today().slice(0, 7)}`);
+});
+route('POST', '/zeiten/bestaetigen', { auth: true, admin: true }, (ctx, req, res) => {
+  const month = monthOf(clean(ctx.form.get('monat'), 7));
+  const uid = Number(ctx.form.get('user_id'));
+  const first = `${month}-01`;
+  const list = db.prepare('SELECT id FROM shifts WHERE user_id = ? AND date >= ? AND date < ? AND act_end IS NOT NULL AND confirmed = 0').all(uid, first, addMonths(first, 1));
+  for (const r of list) { db.prepare('UPDATE shifts SET confirmed = 1 WHERE id = ?').run(r.id); logTime(r.id, ctx.session.user.id, 'Bestätigt', 'gesammelt für den Monat'); }
+  setFlash(ctx, 'ok', `${list.length} ${list.length === 1 ? 'Dienst' : 'Dienste'} bestätigt.`);
+  redirect(res, `/zeiten?monat=${month}`);
+});
+
+function shiftDetails(ctx, s, isAdmin) {
+  const c = rowCalc(s);
+  const locked = !isAdmin && s.confirmed;
+  const summary = `${esc(fullDate(s.date))} · Soll ${hhmm(c.soll)} · ${c.done ? `Ist ${esc(stampShort(s.act_start))} bis ${esc(stampShort(s.act_end))} (${hhmm(c.ist)})` : s.act_start ? 'läuft' : 'nicht erfasst'}${s.confirmed ? ' · bestätigt' : ''}`;
+  const logs = db.prepare(`SELECT l.*, u.name FROM time_log l LEFT JOIN users u ON u.id = l.actor_id WHERE l.shift_id = ? ORDER BY l.id`).all(s.id);
+  let inner = `<p class="meta">Geplant: ${esc(shiftLine(s))}</p>`;
+  if (c.done) inner += `<p>Ist gesamt ${hhmm(c.ist)}, Pause ${s.pause_min} Min, Bereitschaft ${s.bereit_min} Min, Arbeitszeit netto ${hhmm(c.netto)}, Abweichung zum Soll ${hhmmSigned(c.abw)}.</p>`;
+  if (s.time_note) inner += `<p class="hint"><strong>Bemerkung:</strong> ${esc(s.time_note)}</p>`;
+  if (locked) inner += '<p>Diese Zeiten sind von Leon bestätigt und können nur noch von ihm geändert werden.</p>';
+  else {
+    inner += `<form method="post" action="/zeit/${s.id}/speichern">${csrfField(ctx)}
+<div class="row"><div><label for="as${s.id}">Beginn (Datum und Uhrzeit)</label><input type="datetime-local" id="as${s.id}" name="act_start" value="${esc((s.act_start || '').replace(' ', 'T'))}"></div>
+<div><label for="ae${s.id}">Ende (Datum und Uhrzeit)</label><input type="datetime-local" id="ae${s.id}" name="act_end" value="${esc((s.act_end || '').replace(' ', 'T'))}"></div></div>
+<div class="row"><div><label for="pm${s.id}">Pausen (Minuten)</label><input type="number" id="pm${s.id}" name="pause_min" min="0" max="1440" value="${s.pause_min}"></div>
+<div><label for="bm${s.id}">Bereitschaft (Minuten)</label><input type="number" id="bm${s.id}" name="bereit_min" min="0" max="1440" value="${s.bereit_min}"></div></div>
+<label for="tn${s.id}">Bemerkung (freiwillig)</label><input type="text" id="tn${s.id}" name="time_note" value="${esc(s.time_note)}" maxlength="500">
+<button type="submit">Zeiten speichern</button>
+${isAdmin && c.done && !s.confirmed ? `<button type="submit" class="good" formaction="/zeit/${s.id}/bestaetigen">Bestätigen</button>` : ''}
+${isAdmin && s.confirmed ? `<button type="submit" class="secondary" formaction="/zeit/${s.id}/freigeben">Bestätigung aufheben</button>` : ''}</form>`;
+  }
+  if (logs.length) inner += `<h3 style="margin-top:1rem">Änderungsprotokoll</h3><ul>${logs.map((l) => `<li>${esc(l.at)}: ${esc(l.action)} (${esc(l.name || 'unbekannt')})${l.detail ? ` – ${esc(l.detail)}` : ''}</li>`).join('')}</ul>`;
+  return `<details class="card"><summary>${summary}</summary>${inner}</details>`;
+}
+
+route('GET', '/zeiten', { auth: true }, (ctx, req, res) => {
+  const u = ctx.session.user;
+  const isAdmin = u.role === 'admin';
+  const sp = new URL(req.url, 'http://x').searchParams;
+  const month = monthOf(sp.get('monat'));
+  const first = `${month}-01`;
+  const filter = isAdmin && /^\d+$/.test(sp.get('user') || '') ? Number(sp.get('user')) : null;
+  const rows = db.prepare(`SELECT s.*, u.name FROM shifts s JOIN users u ON u.id = s.user_id
+    WHERE s.date >= ? AND s.date < ? ${isAdmin ? (filter ? 'AND s.user_id = ?' : '') : 'AND s.user_id = ?'} ORDER BY u.name, s.date, s.start`)
+    .all(...[first, addMonths(first, 1)].concat(isAdmin ? (filter ? [filter] : []) : [u.id]));
+  let body = monthNav('/zeiten', month, filter ? `&user=${filter}` : '');
+  if (isAdmin) {
+    const people = db.prepare("SELECT id, name FROM users WHERE role = 'assistant' ORDER BY name").all();
+    body += `<form method="get" action="/zeiten" class="noprint"><input type="hidden" name="monat" value="${month}">
+<label for="f-user">Person</label><select id="f-user" name="user"><option value="">Alle</option>${people.map((p) => `<option value="${p.id}"${filter === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+<button type="submit" class="secondary">Anzeigen</button></form>`;
+  }
+  body += '<p class="meta">Soll ist der geplante Dienst. Ist ist die erfasste Zeit. Abweichung = Ist gesamt minus Soll. Arbeitszeit netto = Ist gesamt minus Pausen minus Bereitschaft.</p>';
+  if (!rows.length) body += '<p>In diesem Monat sind keine Dienste eingetragen.</p>';
+  const groups = new Map();
+  for (const r of rows) { if (!groups.has(r.user_id)) groups.set(r.user_id, { name: r.name, list: [] }); groups.get(r.user_id).list.push(r); }
+  for (const [uid, g] of groups) {
+    const calc = g.list.map(rowCalc);
+    const sum = (k) => calc.reduce((a, c) => a + (c[k] || 0), 0);
+    const open = g.list.filter((s, i) => calc[i].done && !s.confirmed).length;
+    body += `<h2>${esc(g.name)}</h2><p>${g.list.length} Dienste geplant, ${calc.filter((c) => c.done).length} erfasst. Ist gesamt ${hhmm(sum('ist'))} (${decText(sum('ist'))} Std), Pausen ${hhmm(g.list.reduce((a, s) => a + s.pause_min, 0))}, Bereitschaft ${hhmm(g.list.reduce((a, s) => a + s.bereit_min, 0))}, Arbeitszeit netto ${hhmm(sum('netto'))}.</p>
+<p class="noprint"><a class="btn secondary" href="/nachweis?monat=${month}&amp;user=${uid}">Monatsnachweis ansehen und drucken</a>
+<a class="btn secondary" href="/nachweis.xlsx?monat=${month}&amp;user=${uid}">Als Excel herunterladen</a></p>`;
+    if (isAdmin && open) body += `<form method="post" action="/zeiten/bestaetigen" class="noprint">${csrfField(ctx)}<input type="hidden" name="monat" value="${month}"><input type="hidden" name="user_id" value="${uid}"><button type="submit" class="good">Alle ${open} erfassten Dienste bestätigen</button></form>`;
+    body += g.list.map((s) => shiftDetails(ctx, s, isAdmin)).join('');
+  }
+  sendHtml(res, layout(ctx, isAdmin ? 'Zeiten' : 'Meine Zeiten', body, '/zeiten'));
+});
+
+// ----- Nachweis -----
+function nachweisData(month, uid) {
+  const first = `${month}-01`;
+  const user = db.prepare("SELECT id, name FROM users WHERE id = ? AND role = 'assistant'").get(uid);
+  if (!user) return null;
+  const shifts = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND date >= ? AND date < ? ORDER BY date, start').all(uid, first, addMonths(first, 1));
+  const rows = shifts.map((s) => ({ s, c: rowCalc(s) }));
+  const t = { soll: 0, ist: 0, pause: 0, bereit: 0, netto: 0, abw: 0, open: 0 };
+  for (const { s, c } of rows) {
+    t.soll += c.soll;
+    if (c.done) { t.ist += c.ist; t.pause += s.pause_min; t.bereit += s.bereit_min; t.netto += c.netto; t.abw += c.abw; } else t.open += 1;
+  }
+  return { user, rows, t };
+}
+function nachweisUser(ctx, sp) {
+  const u = ctx.session.user;
+  if (u.role !== 'admin') return u.id;
+  return /^\d+$/.test(sp.get('user') || '') ? Number(sp.get('user')) : null;
+}
+route('GET', '/nachweis', { auth: true }, (ctx, req, res) => {
+  const sp = new URL(req.url, 'http://x').searchParams;
+  const month = monthOf(sp.get('monat'));
+  const uid = nachweisUser(ctx, sp);
+  if (!uid) {
+    const people = db.prepare("SELECT id, name FROM users WHERE role = 'assistant' ORDER BY name").all();
+    return sendHtml(res, layout(ctx, 'Monatsnachweis', `<p>Für wen soll der Nachweis sein?</p><ul>${people.map((p) => `<li><a href="/nachweis?monat=${month}&amp;user=${p.id}">${esc(p.name)}</a></li>`).join('')}</ul>`, '/zeiten'));
+  }
+  const d = nachweisData(month, uid);
+  if (!d) return sendHtml(res, layout(ctx, 'Nachweis', '<p>Diese Person gibt es nicht.</p>', '/zeiten'), 404);
+  let body = monthNav('/nachweis', month, `&user=${uid}`);
+  body += `<p class="noprint"><a class="btn secondary" href="/nachweis.xlsx?monat=${month}&amp;user=${uid}">Als Excel herunterladen</a> <a class="btn secondary" href="/zeiten?monat=${month}${ctx.session.user.role === 'admin' ? `&amp;user=${uid}` : ''}">Zurück zu den Zeiten</a></p>
+<p class="noprint meta">Zum Speichern als PDF: im Browser „Drucken“ wählen (Strg+P oder Cmd+P) und als Ziel „Als PDF speichern“.</p>
+<p><strong>Monatsnachweis ${esc(monthLabel(month))}</strong><br>Assistenz: ${esc(d.user.name)}<br>Erstellt am ${esc(deDate(today()))}</p>`;
+  body += '<table><thead><tr><th scope="col">Datum</th><th scope="col">Soll</th><th scope="col">Ist von</th><th scope="col">Ist bis</th><th scope="col">Pause</th><th scope="col">Bereitschaft</th><th scope="col">Ist gesamt</th><th scope="col">Netto</th><th scope="col">Abweichung</th><th scope="col">Status</th></tr></thead><tbody>';
+  for (const { s, c } of d.rows) {
+    body += `<tr><td>${esc(fullDate(s.date))}</td><td>${esc(s.start)}–${esc(s.end)} (${hhmm(c.soll)})</td><td>${esc(stampShort(s.act_start)) || '–'}</td><td>${esc(stampShort(s.act_end)) || '–'}</td>
+<td>${c.done ? `${s.pause_min} Min` : '–'}</td><td>${c.done ? `${s.bereit_min} Min` : '–'}</td><td>${c.done ? hhmm(c.ist) : '–'}</td><td>${c.done ? hhmm(c.netto) : '–'}</td><td>${c.done ? hhmmSigned(c.abw) : '–'}</td>
+<td>${c.done ? (s.confirmed ? 'bestätigt' : 'erfasst') : 'nicht erfasst'}${s.time_note ? `<br><span class="meta">${esc(s.time_note)}</span>` : ''}</td></tr>`;
+  }
+  body += `</tbody><tfoot><tr><th scope="row">Summe</th><td>${hhmm(d.t.soll)}</td><td></td><td></td><td>${hhmm(d.t.pause)}</td><td>${hhmm(d.t.bereit)}</td><td>${hhmm(d.t.ist)}</td><td>${hhmm(d.t.netto)}</td><td>${hhmmSigned(d.t.abw)}</td><td></td></tr></tfoot></table>
+<p>Ist gesamt ${decText(d.t.ist)} Std, Arbeitszeit netto ${decText(d.t.netto)} Std, Bereitschaft ${decText(d.t.bereit)} Std, Pausen ${decText(d.t.pause)} Std.${d.t.open ? ` Noch nicht erfasst: ${d.t.open} ${d.t.open === 1 ? 'Dienst' : 'Dienste'}.` : ''}</p>
+<p class="meta">Soll = geplanter Dienst. Abweichung = Ist gesamt minus Soll, nur für erfasste Dienste. Netto = Ist gesamt minus Pausen minus Bereitschaft.</p>
+<div style="display:flex;gap:3rem;margin-top:4rem;flex-wrap:wrap"><div style="flex:1 1 14rem;border-top:2px solid currentColor;padding-top:.3rem">Datum, Unterschrift Assistenz</div><div style="flex:1 1 14rem;border-top:2px solid currentColor;padding-top:.3rem">Datum, Unterschrift Auftraggeber</div></div>`;
+  sendHtml(res, layout(ctx, 'Monatsnachweis', body, '/zeiten'));
+});
+
+// ----- Excel ohne Zusatzpakete -----
+const xmlEsc = (s) => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const colLetter = (i) => { let s = ''; let n = i + 1; while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
+function zipStore(files) {
+  const locals = []; const centrals = []; let offset = 0;
+  for (const f of files) {
+    const name = Buffer.from(f.name); const crc = zlib.crc32(f.data); const size = f.data.length;
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x0800, 6); lh.writeUInt16LE(0, 8); lh.writeUInt16LE(0, 10); lh.writeUInt16LE(0x21, 12);
+    lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(size, 18); lh.writeUInt32LE(size, 22); lh.writeUInt16LE(name.length, 26); lh.writeUInt16LE(0, 28);
+    locals.push(lh, name, f.data);
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(0x0800, 8); ch.writeUInt16LE(0, 10); ch.writeUInt16LE(0, 12); ch.writeUInt16LE(0x21, 14);
+    ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(size, 20); ch.writeUInt32LE(size, 24); ch.writeUInt16LE(name.length, 28); ch.writeUInt32LE(offset, 42);
+    centrals.push(ch, name);
+    offset += 30 + name.length + size;
+  }
+  const cd = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, end]);
+}
+// Zellen: Text, Zahl, { b: 'fetter Text' } oder { n: Zahl } (zwei Nachkommastellen)
+function buildXlsx(sheetName, rows, widths) {
+  const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const cell = (v, r, c) => {
+    const ref = `${colLetter(c)}${r + 1}`;
+    if (v === null || v === undefined || v === '') return '';
+    if (typeof v === 'number') return `<c r="${ref}"><v>${v}</v></c>`;
+    if (typeof v === 'object' && 'n' in v) return `<c r="${ref}" s="2"><v>${v.n}</v></c>`;
+    if (typeof v === 'object' && 'b' in v) return `<c r="${ref}" s="1" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v.b)}</t></is></c>`;
+    return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
+  };
+  const sheetRows = rows.map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cell(v, r, c)).join('')}</row>`).join('');
+  const cols = `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`;
+  const files = [
+    ['[Content_Types].xml', `${X}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`],
+    ['_rels/.rels', `${X}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml', `${X}<workbook xmlns="${NS}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${xmlEsc(sheetName)}" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', `${X}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml', `${X}<styleSheet xmlns="${NS}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="2" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>`],
+    ['xl/worksheets/sheet1.xml', `${X}<worksheet xmlns="${NS}">${cols}<sheetData>${sheetRows}</sheetData></worksheet>`],
+  ];
+  return zipStore(files.map(([name, text]) => ({ name, data: Buffer.from(text, 'utf8') })));
+}
+route('GET', '/nachweis\\.xlsx', { auth: true }, (ctx, req, res) => {
+  const sp = new URL(req.url, 'http://x').searchParams;
+  const month = monthOf(sp.get('monat'));
+  const uid = nachweisUser(ctx, sp);
+  const d = uid ? nachweisData(month, uid) : null;
+  if (!d) return sendHtml(res, layout(ctx, 'Nachweis', '<p>Diese Person gibt es nicht.</p>', '/zeiten'), 404);
+  const rows = [
+    [{ b: `Monatsnachweis ${monthLabel(month)}` }],
+    ['Assistenz', d.user.name],
+    ['Erstellt am', deDate(today())],
+    [],
+    ['Datum', 'Wochentag', 'Soll von', 'Soll bis', 'Soll (Std)', 'Ist von', 'Ist bis', 'Pause (Min)', 'Bereitschaft (Min)', 'Ist gesamt (Std)', 'Arbeitszeit netto (Std)', 'Abweichung zum Soll (Std)', 'Status', 'Bemerkung'].map((b) => ({ b })),
+  ];
+  for (const { s, c } of d.rows) {
+    rows.push([deDate(s.date), weekdayLong(s.date), s.start, s.end, { n: dec(c.soll) }, s.act_start ? stampShort(s.act_start) : '', s.act_end ? stampShort(s.act_end) : '',
+      c.done ? s.pause_min : '', c.done ? s.bereit_min : '', c.done ? { n: dec(c.ist) } : '', c.done ? { n: dec(c.netto) } : '', c.done ? { n: dec(c.abw) } : '',
+      c.done ? (s.confirmed ? 'bestätigt' : 'erfasst') : 'nicht erfasst', s.time_note]);
+  }
+  rows.push([{ b: 'Summe' }, '', '', '', { n: dec(d.t.soll) }, '', '', d.t.pause, d.t.bereit, { n: dec(d.t.ist) }, { n: dec(d.t.netto) }, { n: dec(d.t.abw) }, '', d.t.open ? `${d.t.open} Dienst(e) nicht erfasst` : '']);
+  const buf = buildXlsx('Nachweis', rows, [12, 14, 9, 9, 10, 14, 14, 12, 17, 15, 20, 22, 14, 40]);
+  const fname = `Nachweis_${d.user.name.replace(/[^\p{L}\p{N}]+/gu, '_')}_${month}.xlsx`;
+  res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fname)}`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.end(buf);
+});
+
+// ---------- Wünsche und Tausch ----------
+const REQ_STATUS = { offen: 'offen', kollege: 'wartet auf die Zustimmung des Kollegen', leon: 'wartet auf Leon', ok: 'angenommen', nein: 'abgelehnt', zurueck: 'zurückgezogen' };
+const nameOf = (id) => { const r = id ? db.prepare('SELECT name FROM users WHERE id = ?').get(id) : null; return r ? r.name : 'niemand festgelegt'; };
+const shiftById = (id) => (id ? db.prepare('SELECT * FROM shifts WHERE id = ?').get(id) : null);
+function describeRequest(r) {
+  if (r.kind === 'wunsch') return `${r.wish === 'frei' ? 'Wunsch: frei am' : 'Wunsch: Dienst am'} ${fullDate(r.date)}`;
+  const s = shiftById(r.shift_id); const c = shiftById(r.counter_shift_id);
+  return `Tausch: ${nameOf(r.user_id)} gibt den Dienst ${s ? shiftLine(s) : '(gelöscht)'} ab${r.colleague_id ? `, gewünschte Übernahme durch ${nameOf(r.colleague_id)}` : ''}${c ? `, dafür den Dienst ${shiftLine(c)}` : ''}`;
+}
+function executeSwap(r, takerId) {
+  const s = shiftById(r.shift_id);
+  if (!s || s.user_id !== r.user_id || s.act_start) return 'Der Dienst gehört nicht mehr der anfragenden Person oder ist schon begonnen.';
+  const c = shiftById(r.counter_shift_id);
+  if (r.counter_shift_id && (!c || c.user_id !== takerId || c.act_start)) return 'Der Gegendienst gehört nicht mehr dem Kollegen oder ist schon begonnen.';
+  if (!db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'assistant' AND active = 1").get(takerId)) return 'Die übernehmende Person ist nicht (mehr) freigegeben.';
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE shifts SET user_id = ? WHERE id = ?').run(takerId, s.id);
+    if (c) db.prepare('UPDATE shifts SET user_id = ? WHERE id = ?').run(r.user_id, c.id);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return '';
+}
+const openReqShifts = () => db.prepare("SELECT shift_id, counter_shift_id FROM requests WHERE kind = 'tausch' AND status IN ('kollege','leon')").all().flatMap((r) => [r.shift_id, r.counter_shift_id]).filter(Boolean);
+
+function requestCard(ctx, r, mode) {
+  const note = r.note ? `<p class="hint"><strong>Notiz:</strong> ${esc(r.note)}</p>` : '';
+  const reply = r.reply ? `<p class="hint"><strong>Antwort:</strong> ${esc(r.reply)}</p>` : '';
+  let actions = '';
+  if (mode === 'kollege') {
+    actions = `<form method="post" action="/anfragen/${r.id}/kollege">${csrfField(ctx)}<button type="submit" name="answer" value="ja" class="good">Zustimmen</button><button type="submit" name="answer" value="nein" class="danger">Ablehnen</button></form>`;
+  } else if (mode === 'admin' && (r.status === 'offen' || r.status === 'leon' || r.status === 'kollege')) {
+    const taker = r.kind === 'tausch' && r.status === 'leon'
+      ? `<label for="t${r.id}">Übernimmt den Dienst</label><select id="t${r.id}" name="taker">${userOptions(r.colleague_id || '', '<option value="">Bitte wählen</option>').replace(new RegExp(`<option value="${r.user_id}"[^>]*>[^<]*</option>`), '')}</select>` : '';
+    actions = `<form method="post" action="/anfragen/${r.id}/entscheiden">${csrfField(ctx)}${taker}
+<label for="r${r.id}">Antwort an die Assistenz (freiwillig)</label><input type="text" id="r${r.id}" name="reply" maxlength="300">
+${r.status === 'kollege' ? '' : '<button type="submit" name="answer" value="ja" class="good">Annehmen</button>'}<button type="submit" name="answer" value="nein" class="danger">Ablehnen</button></form>`;
+  } else if (mode === 'own' && ['offen', 'kollege', 'leon'].includes(r.status)) {
+    actions = `<form method="post" action="/anfragen/${r.id}/zurueck">${csrfField(ctx)}<button type="submit" class="secondary">Zurückziehen</button></form>`;
+  }
+  return `<article class="card"><h3>${esc(describeRequest(r))}</h3><p class="meta">Von ${esc(nameOf(r.user_id))}, gestellt am ${esc(r.created_at)} · Stand: <span class="tag">${esc(REQ_STATUS[r.status])}</span></p>${note}${reply}${actions}</article>`;
+}
+
+route('GET', '/anfragen', { auth: true }, (ctx, req, res) => {
+  const u = ctx.session.user;
+  const t = today();
+  let body = '';
+  if (u.role === 'admin') {
+    const open = db.prepare("SELECT * FROM requests WHERE status IN ('offen','leon','kollege') ORDER BY id").all();
+    const done = db.prepare("SELECT * FROM requests WHERE status IN ('ok','nein','zurueck') ORDER BY id DESC LIMIT 15").all();
+    body += '<h2>Offen</h2>' + (open.length ? open.map((r) => requestCard(ctx, r, 'admin')).join('') : '<p>Keine offenen Anfragen.</p>');
+    body += '<h2>Zuletzt erledigt</h2>' + (done.length ? done.map((r) => requestCard(ctx, r, 'none')).join('') : '<p>Noch nichts erledigt.</p>');
+    return sendHtml(res, layout(ctx, 'Anfragen', body, '/anfragen'));
+  }
+  const incoming = db.prepare("SELECT * FROM requests WHERE kind = 'tausch' AND status = 'kollege' AND colleague_id = ? ORDER BY id").all(u.id);
+  if (incoming.length) body += '<h2>Anfragen an dich</h2><p>Ein Kollege möchte einen Dienst mit dir tauschen.</p>' + incoming.map((r) => requestCard(ctx, r, 'kollege')).join('');
+  const blocked = new Set(openReqShifts());
+  const mine = db.prepare('SELECT * FROM shifts WHERE user_id = ? AND date >= ? AND act_start IS NULL ORDER BY date, start').all(u.id, t).filter((s) => !blocked.has(s.id));
+  const others = db.prepare(`SELECT s.*, x.name FROM shifts s JOIN users x ON x.id = s.user_id WHERE s.user_id != ? AND x.active = 1 AND x.role = 'assistant' AND s.date >= ? AND s.act_start IS NULL ORDER BY s.date, s.start`).all(u.id, t).filter((s) => !blocked.has(s.id));
+  const colleagues = db.prepare("SELECT id, name FROM users WHERE role = 'assistant' AND active = 1 AND id != ? ORDER BY name").all(u.id);
+  body += `<h2>Wunsch äußern</h2><form method="post" action="/anfragen/wunsch" class="card">${csrfField(ctx)}
+<div class="row"><div><label for="w-datum">Für den Tag</label><input type="date" id="w-datum" name="date" min="${t}" value="${addDays(t, 1)}" required></div>
+<div><label for="w-art">Ich möchte</label><select id="w-art" name="wish"><option value="frei">an dem Tag frei haben</option><option value="dienst">an dem Tag Dienst haben</option></select></div></div>
+<label for="w-note">Notiz (freiwillig)</label><input type="text" id="w-note" name="note" maxlength="300">
+<button type="submit">Wunsch senden</button></form>`;
+  body += '<h2>Dienst tauschen oder abgeben</h2>';
+  if (!mine.length) body += '<p>Du hast keine kommenden Dienste, die du tauschen könntest.</p>';
+  else {
+    body += `<form method="post" action="/anfragen/tausch" class="card">${csrfField(ctx)}
+<label for="x-dienst">Mein Dienst</label><select id="x-dienst" name="shift_id" required>${mine.map((s) => `<option value="${s.id}">${esc(shiftLine(s))}</option>`).join('')}</select>
+<label for="x-gegen">Dienst des Kollegen im Tausch (freiwillig)</label><select id="x-gegen" name="counter_shift_id"><option value="">Kein Gegendienst</option>${others.map((s) => `<option value="${s.id}">${esc(s.name)}: ${esc(shiftLine(s))}</option>`).join('')}</select>
+<label for="x-koll">Oder einen Kollegen fragen, der meinen Dienst übernimmt (freiwillig)</label><select id="x-koll" name="colleague_id"><option value="">Niemand bestimmtes</option>${colleagues.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
+<label for="x-note">Notiz (freiwillig)</label><input type="text" id="x-note" name="note" maxlength="300">
+<p class="meta">Wählst du einen Gegendienst, wird dessen Besitzer gefragt. Danach entscheidet Leon. Erst dann ändert sich der Dienstplan.</p>
+<button type="submit">Anfrage senden</button></form>`;
+  }
+  const own = db.prepare('SELECT * FROM requests WHERE user_id = ? ORDER BY id DESC LIMIT 20').all(u.id);
+  body += '<h2>Meine Anfragen</h2>' + (own.length ? own.map((r) => requestCard(ctx, r, 'own')).join('') : '<p>Du hast noch nichts angefragt.</p>');
+  sendHtml(res, layout(ctx, 'Wünsche und Tausch', body, '/anfragen'));
+});
+
+route('POST', '/anfragen/wunsch', { auth: true }, (ctx, req, res) => {
+  const u = ctx.session.user;
+  const date = clean(ctx.form.get('date'), 10); const wish = clean(ctx.form.get('wish'), 10);
+  if (u.role !== 'assistant' || !isDate(date) || date < today() || !['frei', 'dienst'].includes(wish)) { setFlash(ctx, 'error', 'Bitte ein Datum ab heute und die Art des Wunsches angeben.'); return redirect(res, '/anfragen'); }
+  db.prepare("INSERT INTO requests (kind, user_id, date, wish, note, status, created_at) VALUES ('wunsch', ?, ?, ?, ?, 'offen', ?)").run(u.id, date, wish, clean(ctx.form.get('note'), 300), nowText());
+  setFlash(ctx, 'ok', 'Dein Wunsch ist bei Leon angekommen.');
+  redirect(res, '/anfragen');
+});
+route('POST', '/anfragen/tausch', { auth: true }, (ctx, req, res) => {
+  const u = ctx.session.user;
+  const t = today();
+  const blocked = new Set(openReqShifts());
+  const s = shiftById(Number(ctx.form.get('shift_id')));
+  const cId = Number(ctx.form.get('counter_shift_id')) || null;
+  const c = shiftById(cId);
+  let colleague = Number(ctx.form.get('colleague_id')) || null;
+  const bad = (m) => { setFlash(ctx, 'error', m); return redirect(res, '/anfragen'); };
+  if (u.role !== 'assistant' || !s || s.user_id !== u.id || s.date < t || s.act_start || blocked.has(s.id)) return bad('Diesen Dienst kannst du nicht tauschen.');
+  if (cId) {
+    if (!c || c.user_id === u.id || c.date < t || c.act_start || blocked.has(c.id)) return bad('Der gewünschte Gegendienst ist nicht verfügbar.');
+    colleague = c.user_id;
+  }
+  if (colleague && (colleague === u.id || !db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'assistant' AND active = 1").get(colleague))) return bad('Der Kollege ist nicht verfügbar.');
+  db.prepare("INSERT INTO requests (kind, user_id, shift_id, counter_shift_id, colleague_id, note, status, created_at) VALUES ('tausch', ?, ?, ?, ?, ?, ?, ?)")
+    .run(u.id, s.id, cId, colleague, clean(ctx.form.get('note'), 300), colleague ? 'kollege' : 'leon', nowText());
+  setFlash(ctx, 'ok', colleague ? 'Deine Anfrage geht jetzt an den Kollegen.' : 'Deine Anfrage ist bei Leon angekommen.');
+  redirect(res, '/anfragen');
+});
+route('POST', '/anfragen/(\\d+)/kollege', { auth: true }, (ctx, req, res, m) => {
+  const u = ctx.session.user;
+  const r = db.prepare('SELECT * FROM requests WHERE id = ?').get(Number(m[1]));
+  if (r && r.kind === 'tausch' && r.status === 'kollege' && r.colleague_id === u.id) {
+    const yes = ctx.form.get('answer') === 'ja';
+    db.prepare('UPDATE requests SET status = ?, reply = ? WHERE id = ?').run(yes ? 'leon' : 'nein', yes ? '' : `${u.name} hat abgelehnt.`, r.id);
+    setFlash(ctx, 'ok', yes ? 'Danke. Jetzt entscheidet Leon.' : 'Abgelehnt.');
+  }
+  redirect(res, '/anfragen');
+});
+route('POST', '/anfragen/(\\d+)/zurueck', { auth: true }, (ctx, req, res, m) => {
+  const r = db.prepare('SELECT * FROM requests WHERE id = ?').get(Number(m[1]));
+  if (r && r.user_id === ctx.session.user.id && ['offen', 'kollege', 'leon'].includes(r.status)) {
+    db.prepare("UPDATE requests SET status = 'zurueck', decided_at = ? WHERE id = ?").run(nowText(), r.id);
+    setFlash(ctx, 'ok', 'Zurückgezogen.');
+  }
+  redirect(res, '/anfragen');
+});
+route('POST', '/anfragen/(\\d+)/entscheiden', { auth: true, admin: true }, (ctx, req, res, m) => {
+  const r = db.prepare('SELECT * FROM requests WHERE id = ?').get(Number(m[1]));
+  const yes = ctx.form.get('answer') === 'ja';
+  const reply = clean(ctx.form.get('reply'), 300);
+  if (!r || !['offen', 'leon', 'kollege'].includes(r.status)) return redirect(res, '/anfragen');
+  if (yes && r.status === 'kollege') { setFlash(ctx, 'error', 'Der Kollege hat noch nicht geantwortet.'); return redirect(res, '/anfragen'); }
+  if (yes && r.kind === 'tausch') {
+    const taker = Number(ctx.form.get('taker')) || r.colleague_id;
+    if (!taker) { setFlash(ctx, 'error', 'Bitte auswählen, wer den Dienst übernimmt.'); return redirect(res, '/anfragen'); }
+    if (r.counter_shift_id && taker !== r.colleague_id) { setFlash(ctx, 'error', 'Bei einem Tausch mit Gegendienst muss der Kollege den Dienst übernehmen.'); return redirect(res, '/anfragen'); }
+    const err = executeSwap(r, taker);
+    if (err) { setFlash(ctx, 'error', err); return redirect(res, '/anfragen'); }
+    db.prepare('UPDATE requests SET colleague_id = ? WHERE id = ?').run(taker, r.id);
+  }
+  db.prepare('UPDATE requests SET status = ?, reply = ?, decided_at = ? WHERE id = ?').run(yes ? 'ok' : 'nein', reply, nowText(), r.id);
+  setFlash(ctx, 'ok', yes ? (r.kind === 'tausch' ? 'Angenommen. Der Dienstplan ist angepasst.' : 'Angenommen.') : 'Abgelehnt.');
+  redirect(res, '/anfragen');
 });
 
 // ---------- Server ----------
